@@ -1,0 +1,43 @@
+<# Saffron Draft Watermark — honors doxtr_draft_font (IBM Plex Mono) without \sffamily override so PDF text extraction keeps ASCII hyphens. #>
+\newlength{\dddoddmarginwidth}
+\newlength{\dddevenmarginwidth}
+\AtBeginDocument{%
+  \setlength{\dddoddmarginwidth}{\paperwidth}%
+  \addtolength{\dddoddmarginwidth}{-\textwidth}%
+  \addtolength{\dddoddmarginwidth}{-1in}%
+  \addtolength{\dddoddmarginwidth}{-\hoffset}%
+  \addtolength{\dddoddmarginwidth}{-\oddsidemargin}%
+  \ifdim\dddoddmarginwidth<1cm\setlength{\dddoddmarginwidth}{1cm}\fi
+  \setlength{\dddevenmarginwidth}{1in}%
+  \addtolength{\dddevenmarginwidth}{\hoffset}%
+  \addtolength{\dddevenmarginwidth}{\evensidemargin}%
+  \ifdim\dddevenmarginwidth<1cm\setlength{\dddevenmarginwidth}{1cm}\fi
+}
+\definecolor{dddraftcolor}{rgb}{<< doxtr_draft_color_cmyk >>}
+\tikzset{dddraftstyle/.style={
+    anchor=center,
+    text opacity=<< doxtr_draft_opacity >>,
+    text=dddraftcolor,
+    font=\normalfont<% if doxtr_draft_font %>\fontspec{<< doxtr_draft_font >>}<% endif %><< (doxtr_draft_font_size or '')|replace('\\sffamily', '') >>
+}}
+\AddToHook{shipout/foreground}{%
+  \begin{tikzpicture}[overlay]
+  \doxtriflandscape{%
+    \ifodd\value{page}
+      \node[dddraftstyle, rotate=0]
+        at (0.5\paperwidth, -0.35\dddoddmarginwidth) {<< doxtr_draft_text >>};
+    \else
+      \node[dddraftstyle, rotate=180]
+        at (0.5\paperwidth, -\paperheight+0.35\dddevenmarginwidth) {<< doxtr_draft_text >>};
+    \fi
+  }{%
+    \ifodd\value{page}
+      \node[dddraftstyle, rotate=90]
+        at (0.5\dddevenmarginwidth, -0.5\paperheight) {<< doxtr_draft_text >>};
+    \else
+      \node[dddraftstyle, rotate=-90]
+        at (\paperwidth-0.5\dddoddmarginwidth, -0.5\paperheight) {<< doxtr_draft_text >>};
+    \fi
+  }%
+  \end{tikzpicture}%
+}

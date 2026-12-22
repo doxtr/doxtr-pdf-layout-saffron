@@ -1,0 +1,27 @@
+<# Saffron clean rounded topic box template. #>
+
+\definecolor{ddtopictitlebg}{rgb}{<< tp_conf.title_background_color_cmyk >>}
+\definecolor{ddtopictitlefg}{rgb}{<< tp_conf.title_font_color_cmyk >>}
+\definecolor{ddtopiccontentbg}{rgb}{<< tp_conf.content_background_color_cmyk >>}
+\definecolor{ddtopiccontentfg}{rgb}{<< tp_conf.content_font_color_cmyk >>}
+\definecolor{ddtopicborder}{rgb}{<< tp_conf.border_color_cmyk >>}
+
+\makeatletter
+\newtcolorbox{doxtrtopic}[1]{%
+  enhanced, breakable, parbox=false,
+  arc=3pt,
+  boxsep=3pt,
+  colback=ddtopiccontentbg,
+  colframe=ddtopicborder,
+  coltext=ddtopiccontentfg,
+  boxrule=<< tp_conf.border_width >>,
+  leftrule=2.5pt,
+  colbacktitle=ddtopictitlebg,
+  coltitle=ddtopictitlefg,
+  fonttitle=<% if tp_conf.title_font %>\fontspec{<< tp_conf.title_font >>}<% endif %><< tp_conf.title_font_size >>\bfseries,
+  fontupper=<% if tp_conf.content_font %>\fontspec{<< tp_conf.content_font >>}<% endif %><< tp_conf.content_font_size >>,
+  before skip=<< tp_conf.before_skip >>,
+  after skip=<< tp_conf.after_skip >>,
+  title={#1}
+}
+\makeatother

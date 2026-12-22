@@ -1,0 +1,72 @@
+<# Saffron Editorial Cookbook Title Page (Light & Dark safe). #>
+
+\usetikzlibrary{calc}
+\definecolor{titlepagecolor}{rgb}{<< doxtr_title_page_color or doxtr_page_bg_cmyk >>}
+
+\makeatletter
+\renewcommand{\sphinxmaketitle}{%
+  \let\sphinxrestorepageanchors\relax
+  \if@twoside\if@openright\cleardoublepage\fi\fi
+  \newgeometry{left=22mm,right=22mm,top=26mm,bottom=22mm}%
+  \begin{titlepage}%
+    \thispagestyle{empty}%
+    \pagecolor{titlepagecolor}%
+    \begin{tikzpicture}[remember picture, overlay]
+      %% Terracotta top accent band
+      \fill[saffronPrimary]
+        (current page.north west) rectangle ([yshift=-9mm]current page.north east);
+      %% Double editorial frame
+      \draw[saffronBorder, line width=0.9pt]
+        ([xshift=14mm, yshift=-18mm]current page.north west) rectangle ([xshift=-14mm, yshift=16mm]current page.south east);
+      \draw[saffronAccent, line width=0.45pt]
+        ([xshift=16.5mm, yshift=-20.5mm]current page.north west) rectangle ([xshift=-16.5mm, yshift=18.5mm]current page.south east);
+      %% Subtle corner diamonds
+      \foreach \pt/\sx/\sy in {north west/1/-1, north east/-1/-1, south west/1/1, south east/-1/1} {
+        \fill[saffronPrimary] ([xshift=\sx*14mm, yshift=\sy*18mm]current page.\pt) circle (1.6pt);
+      }
+    \end{tikzpicture}%
+    \centering
+    \vspace*{28mm}
+    \ifsaffronShowLogo
+      \includegraphics[height=16mm]{\saffronLogoFile}\par
+      \vspace*{14mm}
+    \else
+      \vspace*{8mm}
+    \fi
+    \ifx\saffronCoverKicker\empty\else
+      {\sffamily\fontsize{9.5pt}{12pt}\selectfont\bfseries\color{saffronPrimary}\MakeUppercase{\saffronCoverKicker}\par}
+      \vspace*{6mm}
+    \fi
+    {\color{saffronAccent}\rule{42mm}{1.4pt}\par}
+    \vspace*{12mm}
+    \begin{minipage}{0.80\textwidth}
+      \centering
+      {\fontsize{34pt}{40pt}\selectfont\bfseries\color{ddtitlecolor}\saffronCoverTitle\par}
+      \ifx\saffronCoverSubtitle\empty\else
+        \vspace*{7mm}
+        {\fontsize{14pt}{20pt}\selectfont\itshape\color{ddsubtitlecolor}\saffronCoverSubtitle\par}
+      \fi
+    \end{minipage}\par
+    \vspace*{14mm}
+    {\color{saffronPrimary}\rule{14mm}{0.8pt}\hspace{4mm}\raisebox{-0.3ex}{\color{saffronAccent}$\diamond$}\hspace{4mm}\rule{14mm}{0.8pt}\par}
+    \vfill
+    \ifx\saffronCoverAuthor\empty\else
+      {\sffamily\fontsize{12pt}{16pt}\selectfont\bfseries\color{ddauthorcolor}\saffronCoverAuthor\par}
+      \vspace*{3mm}
+    \fi
+    {\sffamily\fontsize{9.5pt}{13pt}\selectfont\color{dddatecolor}%
+      \ifx\saffronCoverEdition\empty\else Edition \saffronCoverEdition\fi
+      \ifx\saffronCoverDate\empty\else\ifx\saffronCoverEdition\empty\else\hspace{0.7em}\textbar\hspace{0.7em}\fi\saffronCoverDate\fi
+    \par}
+    \vspace*{20mm}
+  \end{titlepage}%
+  \restoregeometry%
+
+  %% Strict page background restoration for page 2+ (light & dark mode)
+  <% if doxtr_emit_pagecolor %>
+  \pagecolor{ddpagebackground}%
+  <% else %>
+  \nopagecolor
+  <% endif %>
+}
+\makeatother

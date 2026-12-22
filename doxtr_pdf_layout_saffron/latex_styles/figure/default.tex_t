@@ -1,0 +1,17 @@
+<# Saffron italic serif figure caption template. #>
+
+\definecolor{ddfigcaptionbg}{rgb}{<< f_conf.caption_background_color_cmyk >>}
+\definecolor{ddfigcaptionfg}{rgb}{<< f_conf.caption_font_color_cmyk >>}
+
+\makeatletter
+\long\def\dd@makecaption@figure#1#2{%
+  \vskip 0.45\baselineskip
+  \noindent\begin{minipage}{\linewidth}%
+    \centering
+    <% if f_conf.caption_font %>\fontspec{<< f_conf.caption_font >>}<% endif %><< f_conf.caption_font_size >>%
+    \itshape\color{ddfigcaptionfg}%
+    {\bfseries\upshape\color{saffronPrimary}#1:}\hspace{0.45em}#2\par
+  \end{minipage}%
+  \vskip 0.45\baselineskip
+}
+\makeatother

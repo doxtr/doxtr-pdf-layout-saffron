@@ -1,0 +1,23 @@
+<# Saffron warm rounded cookbook callout box. #>
+\newtcolorbox{ddadmonbox@<< admon_style_name >>}[2]{%
+    enhanced, breakable, parbox=false,
+    before=\doxtr@cap@breakable@pagegoal,
+    before skip=\csname ddadmon@#1@beforeskip\endcsname,
+    after skip=\csname ddadmon@#1@afterskip\endcsname,
+    colback=ddadmon@#1@contentbg,
+    code={\ifodd\value{tcblayer}\else \tcbset{colback=ddadmon@#1@contentbgnested}\fi},
+    coltext=ddadmon@#1@contentfg,
+    colframe=ddadmon@#1@titlebg,
+    boxrule=0.4pt,
+    leftrule=3pt,
+    arc=3pt,
+    left=4mm, right=4mm, top=2.5mm, bottom=2.5mm,
+    fontupper=\csname ddadmon@#1@contentfont\endcsname,
+    title={#2},
+    colbacktitle=ddadmon@#1@contentbg,
+    coltitle=ddadmon@#1@titlebg,
+    fonttitle=\csname ddadmon@#1@titlefont\endcsname\bfseries,
+    boxsep=1pt,
+    toptitle=2mm,
+    bottomtitle=1mm
+}

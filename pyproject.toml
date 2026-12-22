@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doxtr-pdf-layout-saffron"
+version = "0.1.0"
+authors = [{ name = "Jens Frey", email = "jens.frey@coffeecrew.org" }]
+description = "Saffron editorial cookbook Sphinx LuaLaTeX PDF layout engine built on doxtr-pdf-layout-core"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "doxtr-theme-core>=0.8.0",
+    "doxtr-pdf-layout-core>=0.1.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: Sphinx :: Extension",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Documentation :: Sphinx",
+]
+
+[project.urls]
+Homepage = "https://github.com/doxtr/doxtr-pdf-layout-saffron"
+Repository = "https://github.com/doxtr/doxtr-pdf-layout-saffron"
+Issues = "https://github.com/doxtr/doxtr-pdf-layout-saffron/issues"
+
+[project.entry-points."doxtr.layouts"]
+pdf_saffron = "doxtr_pdf_layout_saffron"
+
+[tool.setuptools.packages.find]
+include = ["doxtr_pdf_layout_saffron*"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+doxtr_pdf_layout_saffron = [
+    "*.tex_t",
+    "latex_styles/**/*.tex_t",
+]

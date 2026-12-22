@@ -1,0 +1,42 @@
+<# Saffron clean editorial sidebar template. #>
+
+\usepackage{wrapfig}
+
+\definecolor{ddsidebartitlebg}{rgb}{<< s_conf.title_background_color_cmyk >>}
+\definecolor{ddsidebartitlefg}{rgb}{<< s_conf.title_font_color_cmyk >>}
+\definecolor{ddsidebariconfg}{rgb}{<< s_conf.title_icon_color_cmyk >>}
+\definecolor{ddsidebarcontentbg}{rgb}{<< s_conf.content_background_color_cmyk >>}
+\definecolor{ddsidebarcontentfg}{rgb}{<< s_conf.content_font_color_cmyk >>}
+\definecolor{ddsidebarborder}{rgb}{<< s_conf.border_color_cmyk >>}
+\definecolor{ddsidebarsubtitlefg}{rgb}{<< s_conf.subtitle_font_color_cmyk >>}
+
+\makeatletter
+\newcommand{\ddsidebarposition}{<< s_conf.float_position >>}
+\newcommand{\ddsidebarwidth}{<< s_conf.width >>}
+
+\newenvironment{ddsidebarinnerbox}{%
+  \begin{tcolorbox}[enhanced, parbox=false, arc=4pt, colback=ddsidebarcontentbg, coltext=ddsidebarcontentfg, colframe=ddsidebarborder, boxrule=<< s_conf.border_width >>, toprule=2pt, fontupper=<% if s_conf.content_font %>\fontspec{<< s_conf.content_font >>}<% endif %><< s_conf.content_font_size >>, boxsep=0pt, left=0pt, right=0pt, top=0pt, bottom=0.5em, before skip=0pt, after skip=0pt]%
+}{%
+  \end{tcolorbox}%
+}
+
+\renewenvironment{sphinxsidebar}{%
+  \begin{wrapfigure}{\ddsidebarposition}{\ddsidebarwidth}%
+  \begin{ddsidebarinnerbox}%
+}{%
+  \end{ddsidebarinnerbox}%
+  \end{wrapfigure}%
+}
+
+\renewcommand*\sphinxstylesidebartitle[1]{%
+  \begin{tcolorbox}[nobeforeafter, arc=2pt, boxrule=0pt, colback=ddsidebartitlebg, colframe=ddsidebartitlebg, coltext=ddsidebartitlefg, boxsep=0pt, left=0.7em, right=0.7em, top=0.5em, bottom=0.5em]%
+    <% if s_conf.title_font %>\fontspec{<< s_conf.title_font >>}<% endif %><< s_conf.title_font_size >>\bfseries #1%
+  \end{tcolorbox}%
+  \nobreak\vskip 0.45em\relax
+  \leftskip=0.7em\rightskip=0.7em\relax
+}
+
+\renewcommand*\sphinxstylesidebarsubtitle[1]{%
+  \sphinxAtStartPar{\color{ddsidebarsubtitlefg}<% if s_conf.subtitle_font %>\fontspec{<< s_conf.subtitle_font >>}<% endif %><< s_conf.subtitle_font_size >>#1}\par\medskip
+}
+\makeatother

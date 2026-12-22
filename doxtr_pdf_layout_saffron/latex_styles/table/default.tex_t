@@ -1,0 +1,56 @@
+<# Saffron warm editorial booktabs table template. #>
+\makeatletter
+
+\definecolor{ddtableheaderbg}{rgb}{<< t_conf.header_background_color_cmyk >>}
+\definecolor{ddtableheaderfg}{rgb}{<< t_conf.header_font_color_cmyk >>}
+\definecolor{sphinxTableRowColorOdd}{rgb}{<< t_conf.row_color_odd_cmyk >>}
+\definecolor{sphinxTableRowColorEven}{rgb}{<< t_conf.row_color_even_cmyk >>}
+\definecolor{sphinxTableRowColorHeader}{rgb}{<< t_conf.header_background_color_cmyk >>}
+\definecolor{ddtableborder}{rgb}{<< t_conf.get('border_color_cmyk', '0.84, 0.80, 0.72') >>}
+\definecolor{ddconttitlefgtable}{rgb}{<< t_conf.title_background_color_cmyk >>}
+\definecolor{ddconttitletextfgtable}{rgb}{<< t_conf.title_font_color_cmyk >>}
+\definecolor{ddtablefademask}{rgb}{<< t_conf.title_background_fade_mask_color_cmyk >>}
+
+\colorlet{sphinxTableRowColor}{sphinxTableRowColorEven}
+\colorlet{sphinxTableBorderColor}{ddtableborder}
+
+\renewcommand{\sphinxstyletheadfamily}{<% if t_conf.header_font %>\fontspec{<< t_conf.header_font >>}<% endif %><< t_conf.header_font_size >>\bfseries\color{ddtableheaderfg}}
+
+\setlength{\aboverulesep}{0pt}
+\setlength{\belowrulesep}{0pt}
+\setlength{\extrarowheight}{0.6ex}
+\arrayrulecolor{ddtableborder}
+
+\def\sphinxtoprule{\arrayrulecolor{saffronPrimary}\toprule[1.0pt]\arrayrulecolor{ddtableborder}\sphinxtabletoprulehook}
+\def\sphinxmidrule{\arrayrulecolor{saffronPrimary}\midrule[0.6pt]\arrayrulecolor{ddtableborder}}
+\def\sphinxbottomrule{\arrayrulecolor{saffronPrimary}\bottomrule[1.0pt]\arrayrulecolor{ddtableborder}}
+
+\long\def\dd@makecaption@table#1#2{%
+  \begingroup
+  \def\sphinxAtStartPar{\relax}\def\par{\relax}%
+  \gdef\sphinxaftertopcaption{\vskip 0.35\baselineskip}%
+  \noindent\begin{minipage}{\linewidth}%
+    \raggedright
+    <% if t_conf.title_font %>\fontspec{<< t_conf.title_font >>}<% endif %><< t_conf.title_font_size >>%
+    \color{ddbodytextcolor}%
+    {\bfseries\color{saffronPrimary}#1:}\hspace{0.45em}#2\par
+  \end{minipage}%
+  \endgroup
+  \vskip 0.3\baselineskip
+}
+
+\def\LT@makecaption#1#2#3{%
+  \LT@mcol\LT@cols{@{}p{\linewidth}@{}}{%
+    \begingroup
+    \def\sphinxAtStartPar{\relax}%
+    \gdef\sphinxlongtablecapskipadjust{0pt}%
+    \raggedright
+    <% if t_conf.title_font %>\fontspec{<< t_conf.title_font >>}<% endif %><< t_conf.title_font_size >>%
+    \color{ddbodytextcolor}%
+    {\bfseries\color{saffronPrimary}#1{#2:}}\hspace{0.45em}#3\par
+    \vskip 0.35\baselineskip
+    \endgroup
+  }%
+}
+
+\makeatother
