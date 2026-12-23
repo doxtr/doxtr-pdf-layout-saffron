@@ -14,7 +14,7 @@ from doxtr_theme_core import (
     resolve_theme_palettes,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 LATEX_STYLES_DIR = PACKAGE_DIR / "latex_styles"
@@ -494,6 +494,10 @@ def _build_saffron_preamble_latex(config: Any) -> str:
     {{\sffamily\footnotesize\textbf{{\color{{saffronPrimary}}Per 100 g (mixed):}}\ \color{{saffronText}}#4\par}}%
     \ifx&#3&\else\vspace{{2pt}}{{\sffamily\scriptsize\color{{saffronMuted}}#3\par}}\fi
   \end{{tcolorbox}}\par
+}}
+
+\newcommand{{\saffronSchemaRef}}[1]{{%
+  \par\vspace{{0.5em}}\noindent{{\sffamily\scriptsize\itshape\color{{saffronMuted}}Recipe standard:\ \href{{#1}}{{\textcolor{{saffronPrimary}}{{schema.org/Recipe}}}}}}\par
 }}
 
 \newenvironment{{saffronNote}}[1]{{%
