@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doxtr-pdf-layout-saffron"
-version = "0.1.0"
+version = "0.2.0"
 authors = [{ name = "Jens Frey", email = "jens.frey@coffeecrew.org" }]
 description = "Saffron editorial cookbook Sphinx LuaLaTeX PDF layout engine built on doxtr-pdf-layout-core"
 readme = "README.md"

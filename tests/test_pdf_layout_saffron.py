@@ -97,6 +97,7 @@ Risotto alla Milanese
 
    .. nutrition::
       :per: per portion
+      :serving-weight: 360 g
 
       Calories | 440 kcal
       Protein | 12 g
@@ -128,6 +129,11 @@ def test_pdf_light_and_dark_compile_and_page2_bg(tmp_path: Path) -> None:
         assert pdfs, f"LuaLaTeX failed ({dark}): {proc.stdout[-1500:]}\n{proc.stderr[-1000:]}"
         pdf_path = pdfs[0]
         assert pdf_path.read_bytes().startswith(b"%PDF-")
+
+        if shutil.which("pdftotext"):
+            txt_proc = subprocess.run(["pdftotext", str(pdf_path), "-"], capture_output=True, text=True, check=True)
+            assert "Per 100 g (mixed):" in txt_proc.stdout
+            assert "122 kcal" in txt_proc.stdout
 
         if shutil.which("pdftoppm"):
             prefix = tmp_path / f"pg_{'dark' if dark else 'light'}"

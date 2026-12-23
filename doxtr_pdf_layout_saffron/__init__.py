@@ -14,7 +14,7 @@ from doxtr_theme_core import (
     resolve_theme_palettes,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 LATEX_STYLES_DIR = PACKAGE_DIR / "latex_styles"
@@ -482,6 +482,17 @@ def _build_saffron_preamble_latex(config: Any) -> str:
     boxrule=0.4pt, left=8pt, right=8pt, top=5pt, bottom=5pt]
     {{\sffamily\scriptsize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\par}}\vspace{{2pt}}
     {{\sffamily\footnotesize\color{{saffronText}}#2}}
+  \end{{tcolorbox}}\par
+}}
+
+\newcommand{{\saffronNutritionMixed}}[4]{{%
+  \par\vspace{{0.45em}}%
+  \begin{{tcolorbox}}[enhanced, arc=3pt, colback=saffronSurface, colframe=saffronBorder,
+    boxrule=0.5pt, leftrule=2.5pt, borderline west={{2.5pt}}{{0pt}}{{saffronPrimary}},
+    left=9pt, right=9pt, top=6pt, bottom=6pt]
+    {{\sffamily\scriptsize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\ifx&#2&\else\ \textemdash{{}}\ \textmd{{\textit{{#2}}}}\fi\par}}\vspace{{3pt}}
+    {{\sffamily\footnotesize\textbf{{\color{{saffronPrimary}}Per 100 g (mixed):}}\ \color{{saffronText}}#4\par}}%
+    \ifx&#3&\else\vspace{{2pt}}{{\sffamily\scriptsize\color{{saffronMuted}}#3\par}}\fi
   \end{{tcolorbox}}\par
 }}
 
