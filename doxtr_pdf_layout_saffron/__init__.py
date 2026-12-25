@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import shutil
+import subprocess
 from typing import Any
+import unicodedata
 
 from doxtr_theme_core import (
     DEFAULT_CORE_THEME_SPEC,
+    add_config_value_if_missing,
     compute_dark_palette,
     deep_update,
     get_active_theme,
@@ -14,7 +19,7 @@ from doxtr_theme_core import (
     resolve_theme_palettes,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 LATEX_STYLES_DIR = PACKAGE_DIR / "latex_styles"
@@ -96,14 +101,56 @@ def _saffron_need_variant(token: str) -> dict[str, str]:
     }
 
 
+_STATIC_NOTO_SANS_FILES = (
+    "NotoSans-Regular.ttf",
+    "NotoSans-Bold.ttf",
+    "NotoSans-Italic.ttf",
+    "NotoSans-BoldItalic.ttf",
+)
+_STATIC_NOTO_SANS_DIRS = (
+    Path("/usr/share/texlive/texmf-dist/fonts/truetype/google/noto"),
+    Path("/usr/share/fonts/truetype/noto"),
+)
+
+
+def _find_static_noto_sans_dir() -> Path | None:
+    """Return directory holding all 4 static Noto Sans TTF faces, if installed."""
+    for cand in _STATIC_NOTO_SANS_DIRS:
+        if cand.is_dir() and all((cand / fname).is_file() for fname in _STATIC_NOTO_SANS_FILES):
+            return cand
+    return None
+
+
+def _resolve_pdf_body_font(spec: Any) -> tuple[str, Path | None]:
+    """Prefer static Noto Sans for PDF body/UI text; fall back to brand sans / Lato."""
+    noto_dir = _find_static_noto_sans_dir()
+    if noto_dir is not None:
+        return "Noto Sans", noto_dir
+    if shutil.which("fc-list"):
+        try:
+            proc = subprocess.run(
+                ["fc-list", ":family=Noto Sans", "family"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if proc.returncode == 0 and any(line.strip() for line in proc.stdout.splitlines()):
+                return "Noto Sans", None
+        except Exception:
+            pass
+    fonts = getattr(spec, "fonts", None) or DEFAULT_CORE_THEME_SPEC.fonts
+    return str(getattr(fonts, "sans_font", None) or "Lato"), None
+
+
 def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
     effective_spec = spec if spec is not None else DEFAULT_CORE_THEME_SPEC
     fonts = getattr(effective_spec, "fonts", None) or DEFAULT_CORE_THEME_SPEC.fonts
-    main_font = getattr(fonts, "main_font", None) or "Crimson Text"
-    sans = getattr(fonts, "sans_font", None) or "Lato"
+    body_font, _ = _resolve_pdf_body_font(effective_spec)
+    main_font = body_font
+    sans = body_font
     mono = getattr(fonts, "mono_font", None) or "IBM Plex Mono"
-    heading_fonts = getattr(fonts, "heading_fonts", {}) or {}
-    h_font = heading_fonts.get("chapter") or main_font
+    h_font = body_font
 
     core_light = DEFAULT_CORE_THEME_SPEC.light.to_semantic_dict()
     core_dark = (
@@ -128,7 +175,15 @@ def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
     return {
         "semantic_palette": semantic_defaults,
         "globals": {
-            "light": {"show_release": True, "wcag_level": 4.5},
+            "light": {
+                "show_release": True,
+                "wcag_level": 4.5,
+                "main_font": body_font,
+                "main_font_options": "",
+                "sans_font": body_font,
+                "sans_font_options": "",
+                "main_font_size": "10pt",
+            },
             "dark": {"wcag_level": 4.5},
         },
         "title_page": {
@@ -186,7 +241,7 @@ def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
         },
         "parts": {
             "font": h_font,
-            "size": r"\fontsize{30pt}{36pt}\selectfont",
+            "size": r"\fontsize{34pt}{38pt}\selectfont",
             "color": "dd:text",
             "number_font": sans,
             "number_color": "dd:primary",
@@ -332,7 +387,7 @@ def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
             "subsection_font": sans,
             "subsection_color": "dd:text_muted",
             "dot_leader_color": "dd:border",
-            "page_number_font": mono,
+            "page_number_font": body_font,
             "page_number_color": "dd:primary",
         },
         "links": {
@@ -369,6 +424,31 @@ def _resolve_logo_file(config: Any, spec: Any, *, is_dark: bool, confdir: Path |
     return ""
 
 
+def _resolve_cover_bg_file(config: Any, *, is_dark: bool, confdir: Path | None) -> str:
+    enabled = bool(getattr(config, "doxtr_theme_saffron_cover_bg_enabled", True))
+    if not enabled:
+        return ""
+    override_attr = "doxtr_theme_saffron_cover_bg_dark" if is_dark else "doxtr_theme_saffron_cover_bg_light"
+    override_raw = str(getattr(config, override_attr, "") or "").strip()
+    cand_path: Path | None = None
+    if override_raw:
+        p = Path(override_raw)
+        if not p.is_file() and confdir is not None:
+            p = confdir / p
+        if p.is_file():
+            cand_path = p
+    if cand_path is None:
+        default_path = ASSETS_DIR / "saffron_cover_bg.jpg"
+        if default_path.is_file():
+            cand_path = default_path
+    if cand_path is None:
+        return ""
+    abs_str = str(cand_path.resolve())
+    if abs_str not in config.latex_additional_files:
+        config.latex_additional_files.append(abs_str)
+    return cand_path.name
+
+
 def _resolve_part_bg_file(config: Any, *, is_dark: bool, confdir: Path | None) -> str:
     enabled = bool(getattr(config, "doxtr_theme_saffron_part_bg_enabled", True))
     if not enabled:
@@ -393,6 +473,160 @@ def _resolve_part_bg_file(config: Any, *, is_dark: bool, confdir: Path | None) -
     if abs_str not in config.latex_additional_files:
         config.latex_additional_files.append(abs_str)
     return cand_path.name
+
+
+_CANONICAL_PART_FALLBACK_ALIASES: dict[str, tuple[str, ...]] = {
+    "bread-baking": ("bread-baking", "bread-and-baking", "bread", "baking"),
+    "breakfast": ("breakfast", "breakfast-brunch", "breakfast-and-brunch"),
+    "mains": ("mains", "main-courses", "main-dishes"),
+    "soups-salads": ("soups-salads", "soups-and-salads", "soups", "salads"),
+    "sides-starters": ("sides-starters", "sides-and-starters", "starters", "sides"),
+    "desserts": ("desserts", "dessert", "sweets"),
+    "drinks": ("drinks", "beverages"),
+    "pantry-sauces": ("pantry-sauces", "pantry-and-sauces", "pantry", "sauces"),
+}
+
+
+def _fold_part_key(raw: str) -> str:
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    try:
+        from doxtr_theme_saffron.i18n import fold_text
+
+        folded = fold_text(txt)
+    except Exception:
+        decomposed = unicodedata.normalize("NFKD", txt.replace("ħ", "h").replace("Ħ", "H").replace("ß", "ss"))
+        folded = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+
+
+def normalize_hero_darken(value: Any, *, default: float = 0.30) -> float:
+    """Normalize hero darkening setting to a float fraction in ``[0.0, 0.95]``.
+
+    Accepts ``None``/``""`` (default ``0.30``), booleans (``False -> 0.0``,
+    ``True -> default``), fractions (``0.30``), percentages (``30``, ``"30%"``),
+    and clamps out-of-range values safely.
+    """
+    if value is None or value == "":
+        return max(0.0, min(0.95, float(default)))
+    if isinstance(value, bool):
+        return max(0.0, min(0.95, float(default))) if value else 0.0
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return max(0.0, min(0.95, float(default)))
+        if raw.endswith("%"):
+            num = float(raw[:-1].strip()) / 100.0
+        else:
+            num = float(raw)
+            if num > 1.0:
+                num /= 100.0
+    else:
+        num = float(value)
+        if num > 1.0:
+            num /= 100.0
+    return max(0.0, min(0.95, num))
+
+
+def darken_hero_image(
+    src_path: Path | str,
+    dst_path: Path | str,
+    amount: float | int | str = 0.30,
+) -> Path:
+    """Darken a recipe hero image by ``amount`` (default 30%) via Pillow."""
+    from PIL import Image, ImageEnhance
+
+    frac = normalize_hero_darken(amount)
+    factor = 1.0 - frac
+    src = Path(src_path)
+    dst = Path(dst_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(src) as im:
+        has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+        if has_alpha:
+            rgba = im.convert("RGBA")
+            alpha = rgba.getchannel("A")
+            rgb = ImageEnhance.Brightness(rgba.convert("RGB")).enhance(factor)
+            out = rgb.convert("RGBA")
+            out.putalpha(alpha)
+        else:
+            out = ImageEnhance.Brightness(im.convert("RGB")).enhance(factor)
+        suffix = dst.suffix.lower()
+        if suffix in (".jpg", ".jpeg"):
+            out.convert("RGB").save(dst, "JPEG", quality=90, optimize=True)
+        else:
+            out.save(dst)
+    return dst
+
+
+def _resolve_part_bg_map(config: Any, *, is_dark: bool, confdir: Path | None) -> dict[str, str]:
+    """Return slug/localized-name -> filename mapping for photorealistic Part dividers."""
+    enabled = bool(getattr(config, "doxtr_theme_saffron_part_bg_enabled", True))
+    if not enabled:
+        return {}
+    mapping: dict[str, str] = {}
+    parts_dir = ASSETS_DIR / "parts"
+
+    # Build localized alias lists per canonical category slug if saffron i18n data is present
+    localized_by_slug: dict[str, set[str]] = {
+        slug: set(aliases) for slug, aliases in _CANONICAL_PART_FALLBACK_ALIASES.items()
+    }
+    try:
+        import json
+        from doxtr_theme_saffron.schema_recipe import CANONICAL_CATEGORY_TREE
+
+        i18n_dir = Path(__import__("doxtr_theme_saffron").__file__).resolve().parent / "data" / "i18n"
+        slug_by_en = {label.lower(): slug for slug, label, _subs in CANONICAL_CATEGORY_TREE}
+        for slug, label, _subs in CANONICAL_CATEGORY_TREE:
+            k_en = _fold_part_key(label)
+            if k_en:
+                localized_by_slug.setdefault(slug, set()).add(k_en)
+        if i18n_dir.is_dir():
+            for jf in sorted(i18n_dir.glob("*.json")):
+                courses = (json.loads(jf.read_text(encoding="utf-8")).get("courses") or {})
+                for en_k, loc_v in courses.items():
+                    slug = slug_by_en.get(str(en_k).strip().lower())
+                    if slug:
+                        for cand in (en_k, loc_v):
+                            fk = _fold_part_key(str(cand))
+                            if fk:
+                                localized_by_slug.setdefault(slug, set()).add(fk)
+    except Exception:
+        pass
+
+    if parts_dir.is_dir():
+        for slug, aliases in localized_by_slug.items():
+            cand = parts_dir / f"saffron_part_{slug}.jpg"
+            if not cand.is_file():
+                continue
+            abs_str = str(cand.resolve())
+            if abs_str not in config.latex_additional_files:
+                config.latex_additional_files.append(abs_str)
+            for key in aliases:
+                if key:
+                    mapping[key] = cand.name
+
+    user_map = dict(getattr(config, "doxtr_theme_saffron_part_bg_map", None) or {})
+    for raw_k, raw_v in user_map.items():
+        fk = _fold_part_key(str(raw_k))
+        if not fk:
+            continue
+        if isinstance(raw_v, dict):
+            path_raw = str(raw_v.get("dark" if is_dark else "light") or raw_v.get("light") or raw_v.get("dark") or "").strip()
+        else:
+            path_raw = str(raw_v or "").strip()
+        if not path_raw:
+            continue
+        p = Path(path_raw)
+        if not p.is_file() and confdir is not None:
+            p = confdir / p
+        if p.is_file():
+            abs_str = str(p.resolve())
+            if abs_str not in config.latex_additional_files:
+                config.latex_additional_files.append(abs_str)
+            mapping[fk] = p.name
+    return mapping
 
 
 def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -> str:
@@ -427,8 +661,22 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
     if show_logo:
         logo_file = _resolve_logo_file(config, spec, is_dark=is_dark, confdir=confdir)
 
+    cover_bg_file = _resolve_cover_bg_file(config, is_dark=is_dark, confdir=confdir)
+    cover_bg_flag = r"\saffronCoverBgEnabledtrue" if cover_bg_file else r"\saffronCoverBgEnabledfalse"
     part_bg_file = _resolve_part_bg_file(config, is_dark=is_dark, confdir=confdir)
-    part_bg_flag = r"\saffronPartBgEnabledtrue" if part_bg_file else r"\saffronPartBgEnabledfalse"
+    part_bg_map = _resolve_part_bg_map(config, is_dark=is_dark, confdir=confdir)
+    part_bg_flag = (
+        r"\saffronPartBgEnabledtrue"
+        if (part_bg_file or part_bg_map)
+        else r"\saffronPartBgEnabledfalse"
+    )
+    dark_flag = r"\saffronIsDarkModetrue" if is_dark else r"\saffronIsDarkModefalse"
+    part_bg_defs = "\n".join(
+        rf"\expandafter\def\csname saffron@partbg@{k}\endcsname{{{v}}}"
+        for k, v in sorted(part_bg_map.items())
+    )
+    hero_darken = normalize_hero_darken(getattr(config, "doxtr_theme_saffron_hero_darken", 0.30))
+    hero_darken_str = f"{hero_darken:.3f}"
 
     per_100_label = _escape_latex(f"{_i18n_t(lang, 'recipe.per_100g_mixed', default='Per 100 g (mixed)')}:")
     schema_label_raw = _i18n_t(lang, "recipe.standard", default="Standard")
@@ -475,12 +723,100 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 \definecolor{{saffronMuted}}{{rgb}}{{{muted_rgb}}}
 \definecolor{{saffronText}}{{rgb}}{{{text_rgb}}}
 \definecolor{{saffronPage}}{{rgb}}{{{page_rgb}}}
+%% Classical printed cookbook hero scrim palette (high-contrast in light & dark mode)
+\definecolor{{saffronHeroScrim}}{{HTML}}{{120D0A}}
+\definecolor{{saffronHeroText}}{{HTML}}{{FCF9F4}}
+\definecolor{{saffronHeroSub}}{{HTML}}{{EFE7DA}}
+\definecolor{{saffronHeroGold}}{{HTML}}{{F2BE54}}
+
+\usepackage{{paracol}}
+\usetikzlibrary{{fadings}}
+%% Matching-style HarfBuzz fallbacks for glyphs missing from display fonts (e.g. Maltese ĊċĠġĦħŻż)
+\directlua{{
+  if luaotfload and luaotfload.add_fallback then
+    luaotfload.add_fallback("saffronTitleFallback", {{
+      "Love Ya Like A Sister:mode=harf;",
+      "Noto Sans:mode=harf;"
+    }})
+    luaotfload.add_fallback("saffronSubFallback", {{
+      "Caveat:mode=harf;",
+      "Noto Sans:mode=harf;"
+    }})
+    luaotfload.add_fallback("saffronMarkerFallback", {{
+      "Caveat Brush:mode=harf;",
+      "Noto Sans:mode=harf;"
+    }})
+  end
+}}
+%% Display fonts (Regular-only where applicable; graceful fallbacks if absent)
+\IfFontExistsTF{{Fredericka the Great}}{{%
+  \newfontfamily\saffronTitleFont{{Fredericka the Great}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronTitleFallback}}]%
+}}{{\IfFontExistsTF{{Love Ya Like A Sister}}{{%
+  \newfontfamily\saffronTitleFont{{Love Ya Like A Sister}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronTitleFallback}}]%
+}}{{\IfFontExistsTF{{Cabin Sketch}}{{%
+  \newfontfamily\saffronTitleFont{{Cabin Sketch}}[Renderer=HarfBuzz]%
+}}{{\IfFontExistsTF{{Ribeye Marrow}}{{%
+  \newfontfamily\saffronTitleFont{{Ribeye Marrow}}[Renderer=HarfBuzz]%
+}}{{%
+  \newcommand{{\saffronTitleFont}}{{\rmfamily\bfseries}}%
+}}}}}}}}
+\IfFontExistsTF{{Solitreo}}{{%
+  \newfontfamily\saffronSubtitleFont{{Solitreo}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronSubFallback}}]%
+}}{{\IfFontExistsTF{{Caveat}}{{%
+  \newfontfamily\saffronSubtitleFont{{Caveat}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronSubFallback}}]%
+}}{{\IfFontExistsTF{{Kalam}}{{%
+  \newfontfamily\saffronSubtitleFont{{Kalam}}[Renderer=HarfBuzz]%
+}}{{%
+  \newcommand{{\saffronSubtitleFont}}{{\itshape}}%
+}}}}}}
+\IfFontExistsTF{{Permanent Marker}}{{%
+  \newfontfamily\saffronMarkerFont{{Permanent Marker}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronMarkerFallback}}]%
+}}{{\IfFontExistsTF{{Caveat Brush}}{{%
+  \newfontfamily\saffronMarkerFont{{Caveat Brush}}[Renderer=HarfBuzz, RawFeature={{fallback=saffronMarkerFallback}}]%
+}}{{\IfFontExistsTF{{Sedgwick Ave}}{{%
+  \newfontfamily\saffronMarkerFont{{Sedgwick Ave}}[Renderer=HarfBuzz]%
+}}{{%
+  \newcommand{{\saffronMarkerFont}}{{\sffamily\bfseries}}%
+}}}}}}
+\tikzfading[name=saffronHeroFade,
+  top color=transparent!100,
+  middle color=transparent!58,
+  bottom color=transparent!10]
+\tikzfading[name=saffronHeroFadeDeep,
+  top color=transparent!100,
+  middle color=transparent!62,
+  bottom color=transparent!4]
+\tikzfading[name=saffronHeroFadeTop,
+  top color=transparent!48,
+  bottom color=transparent!100]
 
 \newif\ifsaffronShowLogo
 {show_logo_flag}
+\newif\ifsaffronCoverBgEnabled
+{cover_bg_flag}
 \newif\ifsaffronPartBgEnabled
 {part_bg_flag}
+\newif\ifsaffronPartPhotoMode
+\saffronPartPhotoModefalse
+\newif\ifsaffronIsDarkMode
+{dark_flag}
+\newif\ifsaffronCaptureNextChapter
+\saffronCaptureNextChapterfalse
+\newif\ifsaffronCaptureNextSection
+\saffronCaptureNextSectionfalse
+\newif\ifsaffronPageAlreadyOpen
+\saffronPageAlreadyOpenfalse
+\newif\ifsaffronFirstMeta
+\saffronFirstMetatrue
+\newsavebox{{\saffronHeroBox}}
+\newdimen\saffronLeftM
+
+\newcommand{{\saffronCoverBgFile}}{{{cover_bg_file}}}
 \newcommand{{\saffronPartBgFile}}{{{part_bg_file}}}
+\gdef\saffronPartBgKey{{}}
+\gdef\saffronActivePartBgFile{{}}
+\newcommand{{\saffronSetPartBgKey}}[1]{{\gdef\saffronPartBgKey{{#1}}}}
+{part_bg_defs}
 \newcommand{{\saffronCoverTitle}}{{{_escape_latex(project_title)}}}
 \newcommand{{\saffronCoverSubtitle}}{{{_escape_latex(subtitle)}}}
 \newcommand{{\saffronCoverKicker}}{{{_escape_latex(kicker)}}}
@@ -491,6 +827,19 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 \newcommand{{\saffronPerHundredLabel}}{{{per_100_label}}}
 \newcommand{{\saffronSchemaLabel}}{{{schema_label}}}
 \newcommand{{\saffronEditionLabel}}{{{edition_label}}}
+\gdef\saffronPartSubtitleText{{}}
+\gdef\saffronCapturedChapNum{{}}
+\gdef\saffronCapturedChapTitle{{}}
+\gdef\saffronCapturedSecNum{{}}
+\gdef\saffronCapturedSecTitle{{}}
+\gdef\saffronHeroImgFile{{}}
+\gdef\saffronCardTitle{{}}
+\gdef\saffronCardKicker{{}}
+\gdef\saffronCardLocName{{}}
+\gdef\saffronCardSubtitle{{}}
+\newcommand{{\saffronSetPartSubtitle}}[1]{{\gdef\saffronPartSubtitleText{{#1}}}}
+\newcommand{{\saffronPrepareRecipeChapter}}{{\global\saffronCaptureNextChaptertrue}}
+\newcommand{{\saffronPrepareRecipeSection}}{{\global\saffronCaptureNextSectiontrue}}
 {mt_babel_block}
 \clubpenalty=10000
 \widowpenalty=10000
@@ -498,168 +847,478 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 
 %% Custom Saffron Category Part Divider Background (Light & Dark Mode)
 \makeatletter
+\renewcommand{{\ddpartfontcmd}}{{\saffronTitleFont\mdseries}}
 \ifsaffronPartBgEnabled
   \renewcommand*{{\partheadstartvskip}}{{%
     \thispagestyle{{empty}}%
+    \renewcommand{{\ddpartfontcmd}}{{\saffronTitleFont\mdseries}}%
     \null
   }}
   \renewcommand*{{\partlineswithprefixformat}}[3]{{%
+    \renewcommand{{\ddpartfontcmd}}{{\saffronTitleFont\mdseries}}%
+    \gdef\saffronCapturedChapNum{{}}%
+    \gdef\saffronCapturedChapTitle{{}}%
+    \saffronPartPhotoModefalse
+    \gdef\saffronActivePartBgFile{{}}%
+    \ifx\saffronPartBgKey\empty\else
+      \ifcsname saffron@partbg@\saffronPartBgKey\endcsname
+        \xdef\saffronActivePartBgFile{{\csname saffron@partbg@\saffronPartBgKey\endcsname}}%
+        \saffronPartPhotoModetrue
+      \fi
+    \fi
+    \ifx\saffronActivePartBgFile\empty
+      \xdef\saffronActivePartBgFile{{\saffronPartBgFile}}%
+    \fi
     \begin{{tikzpicture}}[remember picture, overlay]
-      \node[inner sep=0pt, anchor=center] at (current page.center) {{%
-        \includegraphics[width=\paperwidth,height=\paperheight]{{\saffronPartBgFile}}%
-      }};
-      %% Editorial parchment/espresso reading plate centered on physical page
-      \fill[saffronPage, opacity=0.88, rounded corners=6pt]
-        ([xshift=-74mm,yshift=-36mm]current page.center) rectangle
-        ([xshift=74mm,yshift=36mm]current page.center);
+      \ifx\saffronActivePartBgFile\empty\else
+        \sbox{{\saffronHeroBox}}{{\includegraphics{{\saffronActivePartBgFile}}}}%
+        \edef\saffron@partopts{{\directlua{{
+          local bw = tex.box.saffronHeroBox.width
+          local bh = tex.box.saffronHeroBox.height
+          local tw = tex.dimen.paperwidth
+          local th = tex.dimen.paperheight
+          if bw > 0 and bh > 0 and (bw / bh) > (tw / th) then
+            tex.print("height=" .. tostring(th) .. "sp")
+          else
+            tex.print("width=" .. tostring(tw) .. "sp")
+          end
+        }}}}%
+        \begin{{scope}}
+          \clip (current page.south west) rectangle (current page.north east);
+          \node[inner sep=0pt, anchor=center] at (current page.center) {{%
+            \expandafter\includegraphics\expandafter[\saffron@partopts]{{\saffronActivePartBgFile}}%
+          }};
+        \end{{scope}}
+      \fi
+      \ifsaffronPartPhotoMode
+        \ifsaffronIsDarkMode
+          \fill[saffronHeroScrim, opacity=0.40]
+            (current page.south west) rectangle (current page.north east);
+        \else
+          \fill[saffronPage, opacity=0.06]
+            (current page.south west) rectangle (current page.north east);
+        \fi
+        %% Editorial parchment/espresso reading plate centered over photo
+        \fill[saffronPage, opacity=0.92, rounded corners=6pt]
+          ([xshift=-76mm,yshift=-40mm]current page.center) rectangle
+          ([xshift=76mm,yshift=40mm]current page.center);
+      \else
+        %% Editorial parchment/espresso reading plate centered over botanical divider
+        \fill[saffronPage, opacity=0.89, rounded corners=6pt]
+          ([xshift=-76mm,yshift=-40mm]current page.center) rectangle
+          ([xshift=76mm,yshift=40mm]current page.center);
+      \fi
       \draw[saffronBorder, line width=0.85pt, rounded corners=6pt]
-        ([xshift=-74mm,yshift=-36mm]current page.center) rectangle
-        ([xshift=74mm,yshift=36mm]current page.center);
+        ([xshift=-76mm,yshift=-40mm]current page.center) rectangle
+        ([xshift=76mm,yshift=40mm]current page.center);
       \draw[saffronAccent, line width=0.45pt, rounded corners=4.5pt]
-        ([xshift=-71mm,yshift=-33mm]current page.center) rectangle
-        ([xshift=71mm,yshift=33mm]current page.center);
+        ([xshift=-73mm,yshift=-37mm]current page.center) rectangle
+        ([xshift=73mm,yshift=37mm]current page.center);
       \draw[saffronPrimary, line width=1.2pt]
-        ([xshift=-18mm,yshift=23mm]current page.center) -- ([xshift=18mm,yshift=23mm]current page.center);
+        ([xshift=-18mm,yshift=28mm]current page.center) -- ([xshift=18mm,yshift=28mm]current page.center);
       \draw[saffronPrimary, line width=0.8pt]
-        ([xshift=-18mm,yshift=-23mm]current page.center) -- ([xshift=18mm,yshift=-23mm]current page.center);
-      \fill[saffronAccent] (current page.center) ++(0,-23mm) circle (1.8pt);
-      %% Dead-center Part kicker + Category Title inside the reading plate
-      \node[anchor=center, align=center, text width=128mm, inner sep=0pt] at (current page.center) {{%
+        ([xshift=-18mm,yshift=-28mm]current page.center) -- ([xshift=18mm,yshift=-28mm]current page.center);
+      \fill[saffronAccent] (current page.center) ++(0,-28mm) circle (1.8pt);
+      %% Dead-center Part kicker + Category Title + optional subtitle inside reading plate
+      \node[anchor=center, align=center, text width=132mm, inner sep=0pt] at (current page.center) {{%
         #2\par\vspace{{9pt}}#3%
+        \ifx\saffronPartSubtitleText\empty\else
+          \par\vspace{{10pt}}{{\saffronSubtitleFont\fontsize{{14pt}}{{17.5pt}}\selectfont\color{{saffronMuted}}\saffronPartSubtitleText\par}}%
+        \fi
       }};
     \end{{tikzpicture}}%
+    \gdef\saffronPartBgKey{{}}%
+    \gdef\saffronPartSubtitleText{{}}%
   }}
   \renewcommand*{{\partheadmidvskip}}{{}}
   \renewcommand*{{\partheadendvskip}}{{\vfill\null\clearpage}}
 \fi
+
+%% Capture recipe chapter/section headings into the full-bleed hero overlay
+\newcommand{{\saffron@anchor}}{{%
+  \@ifundefined{{hyper@anchorstart}}{{}}{{%
+    \ifvmode
+      \nointerlineskip\vbox to 0pt{{\vss\hbox{{\hyper@anchorstart{{\@currentHref}}\hyper@anchorend}}}}%
+    \else
+      \@ifundefined{{Hy@raisedlink}}{{}}{{\Hy@raisedlink{{\hyper@anchorstart{{\@currentHref}}\hyper@anchorend}}}}%
+    \fi
+  }}%
+}}
+\AtBeginDocument{{%
+  \let\saffron@orig@chapter\chapter
+  \renewcommand{{\chapter}}{{\@ifstar{{\saffron@chap@star}}{{\saffron@chap@nostar}}}}%
+  \newcommand{{\saffron@chap@star}}[1]{{\global\saffronCaptureNextChapterfalse\global\saffronCaptureNextSectionfalse\gdef\saffronCapturedChapNum{{}}\gdef\saffronCapturedChapTitle{{}}\saffron@orig@chapter*{{#1}}}}%
+  \newcommand{{\saffron@chap@nostar}}{{\@ifnextchar[{{\saffron@chap@opt}}{{\saffron@chap@noopt}}}}%
+  \newcommand{{\saffron@chap@noopt}}[1]{{\saffron@chap@opt[#1]{{#1}}}}%
+  \def\saffron@chap@opt[#1]#2{{%
+    \ifsaffronCaptureNextChapter
+      \global\saffronCaptureNextChapterfalse
+      \clearpage
+      \thispagestyle{{plain}}%
+      \global\saffronPageAlreadyOpentrue
+      \refstepcounter{{chapter}}%
+      \saffron@anchor
+      \addcontentsline{{toc}}{{chapter}}{{\protect\numberline{{\thechapter}}#1}}%
+      \chaptermark{{#1}}%
+      \xdef\saffronCapturedChapNum{{\thechapter}}%
+      \gdef\saffronCapturedChapTitle{{#2}}%
+    \else
+      \ifsaffronCaptureNextSection
+        \global\saffronCaptureNextSectionfalse
+        \clearpage
+        \thispagestyle{{plain}}%
+        \global\saffronPageAlreadyOpentrue
+        \refstepcounter{{chapter}}%
+        \saffron@anchor
+        \addcontentsline{{toc}}{{chapter}}{{\protect\numberline{{\thechapter}}#1}}%
+        \chaptermark{{#1}}%
+        \gdef\saffronCapturedChapNum{{}}%
+        \gdef\saffronCapturedChapTitle{{}}%
+        \xdef\saffronCapturedSecNum{{\thechapter}}%
+        \gdef\saffronCapturedSecTitle{{#2}}%
+      \else
+        \global\saffronPageAlreadyOpenfalse
+        \gdef\saffronCapturedChapNum{{}}%
+        \gdef\saffronCapturedChapTitle{{}}%
+        \saffron@orig@chapter[#1]{{#2}}%
+      \fi
+    \fi
+  }}%
+  \let\saffron@orig@section\section
+  \renewcommand{{\section}}{{\@ifstar{{\saffron@sec@star}}{{\saffron@sec@nostar}}}}%
+  \newcommand{{\saffron@sec@star}}[1]{{\global\saffronCaptureNextSectionfalse\saffron@orig@section*{{#1}}}}%
+  \newcommand{{\saffron@sec@nostar}}{{\@ifnextchar[{{\saffron@sec@opt}}{{\saffron@sec@noopt}}}}%
+  \newcommand{{\saffron@sec@noopt}}[1]{{\saffron@sec@opt[#1]{{#1}}}}%
+  \def\saffron@sec@opt[#1]#2{{%
+    \ifsaffronCaptureNextSection
+      \global\saffronCaptureNextSectionfalse
+      \ifsaffronPageAlreadyOpen
+        \global\saffronPageAlreadyOpenfalse
+        \thispagestyle{{plain}}%
+      \else
+        \clearpage
+        \thispagestyle{{plain}}%
+      \fi
+      \refstepcounter{{section}}%
+      \saffron@anchor
+      \addcontentsline{{toc}}{{section}}{{\protect\numberline{{\thesection}}#1}}%
+      \sectionmark{{#1}}%
+      \xdef\saffronCapturedSecNum{{\thesection}}%
+      \gdef\saffronCapturedSecTitle{{#2}}%
+    \else
+      \saffron@orig@section[#1]{{#2}}%
+    \fi
+  }}%
+}}
+
+%% ============================================================
+%% Classical Printed Cookbook Recipe Card Layout
+%% ============================================================
+\newenvironment{{saffronRecipeCard}}[2]{{%
+  \gdef\saffronCardTitle{{#1}}%
+  \gdef\saffronCardKicker{{#2}}%
+  \gdef\saffronHeroImgFile{{}}%
+  \gdef\saffronCardLocName{{}}%
+  \gdef\saffronCardSubtitle{{}}%
+  \color{{saffronText}}%
+}}{{%
+  \par\vspace{{0.8em}}%
+}}
+
+\newcommand{{\saffronHeroDarken}}{{{hero_darken_str}}}
+\newcommand{{\saffronSetHeroDarken}}[1]{{\renewcommand{{\saffronHeroDarken}}{{#1}}}}
+\newcommand{{\saffronRecipeHeroImage}}[1]{{\gdef\saffronHeroImgFile{{#1}}}}
+\newcommand{{\saffronRecipeLocalizedName}}[1]{{\gdef\saffronCardLocName{{#1}}}}
+\newcommand{{\saffronRecipeSubtitle}}[1]{{\gdef\saffronCardSubtitle{{#1}}}}
+
+\newcommand{{\saffronRenderRecipeHero}}{{%
+  \ifx\saffronCapturedSecTitle\empty\clearpage\fi
+  \thispagestyle{{plain}}%
+  \Ifthispageodd{{\saffronLeftM=\dimexpr 1in+\hoffset+\oddsidemargin\relax}}{{\saffronLeftM=\dimexpr 1in+\hoffset+\evensidemargin\relax}}%
+  \ifx\saffronHeroImgFile\empty
+    %% Sleek tonal fallback banner when no hero photo is supplied (48mm)
+    \begin{{tikzpicture}}[remember picture, overlay]
+      \fill[saffronSurfaceAlt]
+        (current page.north west) rectangle ([yshift=-48mm]current page.north east);
+      \fill[saffronSurface, opacity=0.55]
+        ([yshift=-18mm]current page.north west) rectangle ([yshift=-48mm]current page.north east);
+      \fill[saffronPrimary]
+        ([yshift=-48mm]current page.north west) rectangle ([yshift=-49.1mm]current page.north east);
+      \draw[saffronBorder, line width=0.45pt]
+        ([yshift=-45.8mm]current page.north west) -- ([yshift=-45.8mm]current page.north east);
+      \ifx\saffronCapturedChapTitle\empty\else
+        \node[anchor=north west, fill=saffronPage, draw=saffronBorder, line width=0.4pt,
+          rounded corners=2pt, inner xsep=7pt, inner ysep=3.2pt, text=saffronPrimary,
+          font=\sffamily\fontsize{{6.6pt}}{{8pt}}\selectfont\bfseries]
+          at ([xshift=\saffronLeftM, yshift=-10mm]current page.north west)
+          {{\MakeUppercase{{\chaptername\ \saffronCapturedChapNum\ \textperiodcentered\ \saffronCapturedChapTitle}}}};
+      \fi
+      \node[anchor=south west, align=left, text width=\textwidth, inner sep=0pt]
+        at ([xshift=\saffronLeftM, yshift=-42.5mm]current page.north west) {{%
+          \ifx\saffronCapturedSecNum\empty
+            \ifx\saffronCardKicker\empty\else
+              {{\sffamily\fontsize{{7.2pt}}{{9.5pt}}\selectfont\bfseries\color{{saffronPrimary}}\MakeUppercase{{\saffronCardKicker}}\par}}\vspace{{2.5pt}}%
+            \fi
+          \else
+            {{\sffamily\fontsize{{7.2pt}}{{9.5pt}}\selectfont\bfseries\color{{saffronAccent}}\saffronCapturedSecNum\hspace{{0.45em}}\textcolor{{saffronBorder}}{{\textbar}}\hspace{{0.45em}}\ifx\saffronCardKicker\empty\else\color{{saffronPrimary}}\MakeUppercase{{\saffronCardKicker}}\fi\par}}\vspace{{2.5pt}}%
+          \fi
+          {{\saffronTitleFont\fontsize{{26pt}}{{29pt}}\selectfont\color{{saffronText}}\saffronCardTitle\par}}%
+          \ifx\saffronCardLocName\empty\else
+            \vspace{{1.5pt}}{{\sffamily\fontsize{{9.5pt}}{{12pt}}\selectfont\itshape\color{{saffronPrimary}}\saffronCardLocName\par}}%
+          \fi
+          \ifx\saffronCardSubtitle\empty\else
+            \vspace{{2.5pt}}{{\saffronSubtitleFont\fontsize{{13pt}}{{15pt}}\selectfont\color{{saffronMuted}}\saffronCardSubtitle\par}}%
+          \fi
+        }};
+    \end{{tikzpicture}}%
+    \vspace*{{\dimexpr 49.1mm - (1in + \voffset + \topmargin + \headheight + \headsep) - 1.5mm \relax}}%
+  \else
+    %% Full-bleed top-third cover-cropped hero image (84mm ~= 28.3% of A4) with layered espresso scrim typography
+    \sbox{{\saffronHeroBox}}{{\includegraphics{{\saffronHeroImgFile}}}}%
+    \edef\saffron@coveropts{{\directlua{{
+      local bw = tex.box.saffronHeroBox.width
+      local bh = tex.box.saffronHeroBox.height
+      local tw = tex.dimen.paperwidth
+      local th = tex.sp("84mm")
+      if bw > 0 and bh > 0 and (bw / bh) > (tw / th) then
+        tex.print("height=84.2mm")
+      else
+        tex.print("width=" .. tostring(tw) .. "sp")
+      end
+    }}}}%
+    \begin{{tikzpicture}}[remember picture, overlay]
+      \begin{{scope}}
+        \clip (current page.north west) rectangle ([yshift=-84mm]current page.north east);
+        \node[inner sep=0pt, anchor=center] at ([yshift=-42mm]current page.north) {{%
+          \expandafter\includegraphics\expandafter[\saffron@coveropts]{{\saffronHeroImgFile}}%
+        }};
+      \end{{scope}}
+      %% Automatic configurable uniform hero image darkening (default 0.30 = 30%)
+      \ifdim\saffronHeroDarken pt>0pt
+        \fill[black, opacity=\saffronHeroDarken]
+          (current page.north west) rectangle ([yshift=-84mm]current page.north east);
+      \fi
+      %% Smooth continuous multi-stop espresso scrim (re-balanced for darkened hero) + top vignette
+      \fill[saffronHeroScrim, path fading=saffronHeroFadeTop, opacity=0.28]
+        (current page.north west) rectangle ([yshift=-25mm]current page.north east);
+      \fill[saffronHeroScrim, path fading=saffronHeroFade, opacity=0.58]
+        (current page.north west) rectangle ([yshift=-84mm]current page.north east);
+      \fill[saffronHeroScrim, path fading=saffronHeroFadeDeep, opacity=0.68]
+        ([yshift=-31mm]current page.north west) rectangle ([yshift=-84mm]current page.north east);
+      %% Subtle warm bottom rule & crisp inset hairline
+      \fill[saffronPrimary]
+        ([yshift=-84mm]current page.north west) rectangle ([yshift=-85.2mm]current page.north east);
+      \draw[saffronHeroText, opacity=0.32, line width=0.4pt]
+        ([xshift=\saffronLeftM, yshift=-81mm]current page.north west) -- ([xshift=\saffronLeftM+\textwidth, yshift=-81mm]current page.north west);
+      %% Optional localized chapter ribbon at top-left
+      \ifx\saffronCapturedChapTitle\empty\else
+        \node[anchor=north west, fill=saffronHeroScrim, fill opacity=0.66, text opacity=1,
+          draw=saffronHeroGold, draw opacity=0.55, line width=0.4pt,
+          rounded corners=2pt, inner xsep=7.5pt, inner ysep=3.2pt, text=saffronHeroText,
+          font=\sffamily\fontsize{{6.6pt}}{{8pt}}\selectfont\bfseries]
+          at ([xshift=\saffronLeftM, yshift=-9.5mm]current page.north west)
+          {{\MakeUppercase{{\chaptername\ \saffronCapturedChapNum\ \textperiodcentered\ \saffronCapturedChapTitle}}}};
+      \fi
+      %% Bottom-left layered section number, kicker, bold serif title, localized name & subtitle
+      \node[anchor=south west, align=left, text width=\textwidth, inner sep=0pt]
+        at ([xshift=\saffronLeftM, yshift=-77.5mm]current page.north west) {{%
+          \ifx\saffronCapturedSecNum\empty
+            \ifx\saffronCardKicker\empty\else
+              {{\sffamily\fontsize{{7.2pt}}{{9.5pt}}\selectfont\bfseries\color{{saffronHeroSub}}\MakeUppercase{{\saffronCardKicker}}\par}}\vspace{{2.5pt}}%
+            \fi
+          \else
+            {{\sffamily\fontsize{{7.4pt}}{{9.5pt}}\selectfont\bfseries\color{{saffronHeroGold}}\saffronCapturedSecNum\hspace{{0.48em}}\textcolor{{saffronHeroSub}}{{\textperiodcentered}}\hspace{{0.48em}}\ifx\saffronCardKicker\empty\else\color{{saffronHeroSub}}\MakeUppercase{{\saffronCardKicker}}\fi\par}}\vspace{{2.6pt}}%
+          \fi
+          {{\saffronTitleFont\fontsize{{28pt}}{{31pt}}\selectfont\color{{saffronHeroText}}\saffronCardTitle\par}}%
+          \ifx\saffronCardLocName\empty\else
+            \vspace{{1.5pt}}{{\sffamily\fontsize{{9.8pt}}{{12pt}}\selectfont\itshape\color{{saffronHeroGold}}\saffronCardLocName\par}}%
+          \fi
+          \ifx\saffronCardSubtitle\empty\else
+            \vspace{{2.4pt}}{{\saffronSubtitleFont\fontsize{{13.5pt}}{{15.5pt}}\selectfont\color{{saffronHeroSub}}\saffronCardSubtitle\par}}%
+          \fi
+        }};
+    \end{{tikzpicture}}%
+    \vspace*{{\dimexpr 85.2mm - (1in + \voffset + \topmargin + \headheight + \headsep) - 2.4mm \relax}}%
+  \fi
+  \par\noindent
+  \gdef\saffronCapturedSecNum{{}}%
+  \gdef\saffronCapturedSecTitle{{}}%
+  \gdef\saffronHeroImgFile{{}}%
+  \gdef\saffronCardLocName{{}}%
+  \gdef\saffronCardSubtitle{{}}%
+}}
 \makeatother
 
-%% Editorial Cookbook Recipe Card Environment
-\newenvironment{{saffronRecipeCard}}[2]{{%
-  \par\vspace{{0.8em}}%
-  \noindent\begin{{tcolorbox}}[enhanced, breakable, sharp corners=south,
-    arc=4pt, colback=saffronPage, colframe=saffronBorder,
-    coltext=saffronText, boxrule=0.6pt, toprule=2.8pt,
-    borderline north={{2.8pt}}{{0pt}}{{saffronPrimary}},
-    left=11pt, right=11pt, top=10pt, bottom=10pt]%
-  \ifx&#2&\else{{\sffamily\footnotesize\bfseries\color{{saffronPrimary}}\MakeUppercase{{#2}}\par}}\vspace{{2pt}}\fi
-  {{\LARGE\bfseries\color{{saffronText}}#1\par}}\vspace{{4pt}}%
-}}{{%
-  \end{{tcolorbox}}\par\vspace{{1.1em}}%
-}}
-
-\newcommand{{\saffronRecipeLocalizedName}}[1]{{{{\large\itshape\color{{saffronPrimary}}#1\par}}\vspace{{3pt}}}}
-\newcommand{{\saffronRecipeSubtitle}}[1]{{{{\large\itshape\color{{saffronMuted}}#1\par}}\vspace{{4pt}}}}
-\newcommand{{\saffronRecipeSummary}}[1]{{{{\color{{saffronText}}#1\par}}\vspace{{6pt}}}}
-
+%% Hairline Metadata Bar (separated by crisp thin vertical rules)
 \newcommand{{\saffronMetaItem}}[2]{{%
-  \mbox{{\sffamily\footnotesize\textbf{{\color{{saffronMuted}}\MakeUppercase{{#1}}:}}\hspace{{0.25em}}\texttt{{\color{{saffronText}}#2}}}}\hspace{{1.1em}}%
+  \ifsaffronFirstMeta\global\saffronFirstMetafalse\else\hspace{{0.48em}}\textcolor{{saffronBorder}}{{\rule[-0.25ex]{{0.45pt}}{{1.1em}}}}\hspace{{0.48em}}\fi
+  \mbox{{\sffamily\fontsize{{6.2pt}}{{8.4pt}}\selectfont\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\hspace{{0.28em}}%
+  \fontsize{{7.4pt}}{{9pt}}\selectfont\bfseries\color{{saffronText}}#2}}%
 }}
 \newcommand{{\saffronRecipeMeta}}[1]{{%
-  \par\noindent\begin{{tcolorbox}}[enhanced, arc=3pt, colback=saffronSurface, colframe=saffronBorder,
-    boxrule=0.4pt, left=8pt, right=8pt, top=5pt, bottom=5pt, before skip=4pt, after skip=6pt]
-    #1
+  \global\saffronFirstMetatrue
+  \begin{{tcolorbox}}[enhanced, sharp corners, colback=saffronSurface, colframe=saffronBorder,
+    boxrule=0pt, toprule=0.55pt, bottomrule=0.55pt,
+    left=6pt, right=6pt, top=4.2pt, bottom=4.2pt, before skip=0pt, after skip=5.5pt]
+    \raggedright #1
   \end{{tcolorbox}}%
 }}
 
 \newcommand{{\saffronBadge}}[1]{{%
-  \tikz[baseline=(b.base)]\node[rounded corners=2.5pt, draw=saffronSecondary, line width=0.4pt,
-    fill=saffronSurfaceAlt, text=saffronSecondary, inner xsep=4pt, inner ysep=1.5pt,
-    font=\sffamily\scriptsize\bfseries](b){{#1}};\hspace{{0.3em}}%
+  \tikz[baseline=(b.base)]\node[rounded corners=2pt, draw=saffronSecondary, line width=0.4pt,
+    fill=saffronSurface, text=saffronSecondary, inner xsep=4.5pt, inner ysep=1.5pt,
+    font=\sffamily\fontsize{{6.5pt}}{{8pt}}\selectfont\bfseries](b){{\MakeUppercase{{#1}}}};\hspace{{0.3em}}%
 }}
-\newcommand{{\saffronRecipeBadges}}[1]{{\par\noindent #1\par\vspace{{6pt}}}}
+\newcommand{{\saffronRecipeBadges}}[1]{{\par\noindent #1\par\vspace{{5pt}}}}
+
+%% Editorial Headnote + Diamond Ornament Divider
+\newcommand{{\saffronRecipeSummary}}[1]{{%
+  \par\noindent{{\fontsize{{9.2pt}}{{13.2pt}}\selectfont\color{{saffronText}}#1\par}}%
+  \vspace{{3pt}}%
+  \noindent\makebox[\linewidth][c]{{%
+    {{\color{{saffronBorder}}\rule[0.35ex]{{22mm}}{{0.45pt}}}}\hspace{{3.5mm}}%
+    \raisebox{{0.05ex}}{{\color{{saffronAccent}}\scriptsize$\diamond$}}%
+    \hspace{{3.5mm}}{{\color{{saffronBorder}}\rule[0.35ex]{{22mm}}{{0.45pt}}}}%
+  }}\par\vspace{{3pt}}%
+}}
+
+%% Two-Column Side-by-Side Cookbook Spread (34% Ingredients | 66% Instructions)
+\newenvironment{{saffronRecipeSpread}}{{%
+  \par\vspace{{2pt}}%
+  \columnratio{{0.34}}%
+  \setlength{{\columnsep}}{{7.5mm}}%
+  \setlength{{\columnseprule}}{{0.45pt}}%
+  \colseprulecolor{{saffronBorder}}%
+  \footnotelayout{{m}}%
+  \begin{{paracol}}{{2}}%
+}}{{%
+  \end{{paracol}}%
+  \par\vspace{{3pt}}%
+  \ifdim\pagegoal>\textheight\pagegoal=\textheight\fi
+}}
+\newcommand{{\saffronSpreadSwitch}}{{\switchcolumn}}
+
+%% Column Heading Rule Helper (Permanent Marker Title Case + crisp terracotta bar aligned onto hairline)
+\newcommand{{\saffronColumnHeading}}[1]{{%
+  \par\noindent{{\saffronMarkerFont\fontsize{{12.5pt}}{{14.5pt}}\selectfont\color{{saffronPrimary}}#1\par}}%
+  \nointerlineskip\vspace{{2.6pt}}%
+  \noindent\makebox[0pt][l]{{\color{{saffronPrimary}}\rule{{14mm}}{{1.3pt}}}}{{\color{{saffronBorder}}\rule{{\linewidth}}{{0.45pt}}}}\par\vspace{{5pt}}%
+}}
 
 \newenvironment{{saffronIngredientsBox}}[1]{{%
-  \par\vspace{{0.4em}}%
-  \begin{{tcolorbox}}[enhanced, breakable, arc=3pt, colback=saffronSurface,
-    colframe=saffronBorder, coltext=saffronText, boxrule=0.5pt,
-    leftrule=2.5pt, borderline west={{2.5pt}}{{0pt}}{{saffronSecondary}},
-    left=9pt, right=9pt, top=7pt, bottom=7pt,
-    title={{#1}}, colbacktitle=saffronSurfaceAlt, coltitle=saffronText,
-    fonttitle=\sffamily\bfseries\small]%
+  \saffronColumnHeading{{#1}}%
+  \raggedright
+  \fontsize{{8.3pt}}{{11.8pt}}\selectfont
 }}{{%
-  \end{{tcolorbox}}\par\vspace{{0.6em}}%
+  \par\vspace{{3pt}}%
 }}
 
 \newcommand{{\saffronIngredientGroup}}[1]{{%
-  \par\vspace{{0.45em}}{{\sffamily\footnotesize\bfseries\color{{saffronSecondary}}\MakeUppercase{{#1}}\par}}\vspace{{0.2em}}%
+  \par\vspace{{3pt}}\noindent{{\sffamily\fontsize{{7pt}}{{9pt}}\selectfont\bfseries\color{{saffronSecondary}}\MakeUppercase{{#1}}\par}}%
+  \vspace{{1pt}}\noindent{{\color{{saffronBorder}}\rule{{\linewidth}}{{0.3pt}}\par}}\vspace{{1.8pt}}%
 }}
 \newcommand{{\saffronIngredientRow}}[3]{{%
-  \noindent\begin{{minipage}}[t]{{0.22\linewidth}}\raggedleft\strut{{\sffamily\small\bfseries\color{{saffronPrimary}}#1}}\end{{minipage}}\hspace{{0.8em}}%
-  \begin{{minipage}}[t]{{0.73\linewidth}}\raggedright\strut\color{{saffronText}}\textbf{{#2}}\ifx&#3&\else\ \textit{{\color{{saffronMuted}}\textemdash{{}} #3}}\fi\end{{minipage}}\par\vspace{{0.28em}}%
-}}
-
-\newenvironment{{saffronSteps}}[1]{{%
-  \par\vspace{{0.5em}}%
-  {{\sffamily\small\bfseries\color{{saffronPrimary}}\MakeUppercase{{#1}}\par}}%
-  {{\color{{saffronBorder}}\rule{{\linewidth}}{{0.6pt}}\par}}\vspace{{0.5em}}%
-}}{{%
-  \par\vspace{{0.4em}}%
-}}
-
-\newcommand{{\saffronStep}}[2]{{%
-  \noindent\begin{{minipage}}[t]{{0.06\linewidth}}%
-    \vspace{{0pt}}\tikz[baseline=(n.base)]\node[circle, fill=saffronPrimary, text=saffronOnPrimary,
-      inner sep=0pt, minimum size=15pt, font=\sffamily\scriptsize\bfseries](n){{#1}};%
-  \end{{minipage}}\hfill%
-  \begin{{minipage}}[t]{{0.92\linewidth}}%
-    \vspace{{0pt}}\color{{saffronText}}#2\par%
-  \end{{minipage}}\par\vspace{{0.55em}}%
+  \par\noindent\hangindent=1.05em\hangafter=1%
+  \ifx&#1&\else{{\sffamily\fontsize{{8pt}}{{11.2pt}}\selectfont\bfseries\color{{saffronPrimary}}#1}}\hspace{{0.35em}}\fi%
+  {{\color{{saffronText}}#2}}%
+  \ifx&#3&\else\ {{\itshape\color{{saffronMuted}}\textemdash{{}}\ #3}}\fi%
+  \par\vspace{{1.1pt}}%
 }}
 
 \newcommand{{\saffronEquipmentList}}[2]{{%
-  \par\vspace{{0.35em}}\noindent{{\sffamily\footnotesize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}:\ }}\small\color{{saffronText}}#2\par\vspace{{0.35em}}%
+  \par\vspace{{6pt}}%
+  \noindent\begin{{minipage}}{{\linewidth}}%
+  {{\sffamily\fontsize{{7.2pt}}{{9.2pt}}\selectfont\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\par}}%
+  \vspace{{1.6pt}}\noindent{{\color{{saffronBorder}}\rule{{\linewidth}}{{0.35pt}}\par}}\vspace{{2.5pt}}%
+  \noindent{{\raggedright\fontsize{{7.9pt}}{{11.4pt}}\selectfont\color{{saffronMuted}}#2\par}}%
+  \end{{minipage}}\par\vspace{{2pt}}%
+}}
+
+\newenvironment{{saffronSteps}}[1]{{%
+  \saffronColumnHeading{{#1}}%
+}}{{%
+  \par\vspace{{2pt}}%
+}}
+
+\newcommand{{\saffronStep}}[2]{{%
+  \begin{{list}}{{}}{{%
+    \setlength{{\leftmargin}}{{20pt}}%
+    \setlength{{\labelwidth}}{{15pt}}%
+    \setlength{{\labelsep}}{{5pt}}%
+    \setlength{{\topsep}}{{0pt}}%
+    \setlength{{\partopsep}}{{0pt}}%
+    \setlength{{\parsep}}{{0pt}}%
+    \setlength{{\itemsep}}{{0pt}}%
+  }}%
+  \item[\hfill\raisebox{{-0.1ex}}{{\fontsize{{11pt}}{{12.5pt}}\selectfont\bfseries\color{{saffronPrimary}}#1}}]%
+  {{\fontsize{{9.0pt}}{{13.2pt}}\selectfont\color{{saffronText}}#2\par}}%
+  \end{{list}}\vspace{{3.6pt}}%
+}}
+
+%% Full-Width Footer Zone (Notes, Extra Gallery, Nutrition, Colophon)
+\newenvironment{{saffronNote}}[1]{{%
+  \par\needspace{{15mm}}\ifdim\pagegoal>\textheight\global\vsize=\textheight\pagegoal=\textheight\fi
+  \begin{{tcolorbox}}[enhanced, sharp corners, colback=saffronSurface,
+    colframe=saffronBorder, coltext=saffronText, boxrule=0pt,
+    leftrule=2.2pt, borderline west={{2.2pt}}{{0pt}}{{saffronAccent}},
+    left=10pt, right=10pt, top=4pt, bottom=4pt,
+    before skip=3pt, after skip=3pt]%
+  {{\sffamily\fontsize{{7pt}}{{9pt}}\selectfont\bfseries\color{{saffronAccent}}\MakeUppercase{{#1}}\par}}\vspace{{1pt}}%
+  \fontsize{{8.4pt}}{{12pt}}\selectfont
+}}{{%
+  \end{{tcolorbox}}\par
+}}
+
+\newenvironment{{saffronGallery}}{{%
+  \par\vspace{{4pt}}\begin{{center}}%
+}}{{%
+  \end{{center}}\par\vspace{{3pt}}%
 }}
 
 \newcommand{{\saffronNutritionStrip}}[2]{{%
-  \par\vspace{{0.4em}}%
-  \begin{{tcolorbox}}[enhanced, arc=3pt, colback=saffronSurface, colframe=saffronBorder,
-    boxrule=0.4pt, left=8pt, right=8pt, top=5pt, bottom=5pt]
-    {{\sffamily\scriptsize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\par}}\vspace{{2pt}}
-    {{\sffamily\footnotesize\color{{saffronText}}#2}}
+  \par\needspace{{15mm}}\ifdim\pagegoal>\textheight\global\vsize=\textheight\pagegoal=\textheight\fi
+  \begin{{tcolorbox}}[enhanced, sharp corners, colback=saffronSurface, colframe=saffronBorder,
+    boxrule=0pt, toprule=0.4pt, bottomrule=0.4pt,
+    left=9pt, right=9pt, top=4pt, bottom=4pt,
+    before skip=3pt, after skip=2pt]
+    {{\sffamily\fontsize{{6.8pt}}{{9pt}}\selectfont\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\par}}\vspace{{1.5pt}}
+    {{\sffamily\fontsize{{7.7pt}}{{10.8pt}}\selectfont\color{{saffronText}}#2}}
   \end{{tcolorbox}}\par
 }}
 
 \newcommand{{\saffronNutritionMixed}}[4]{{%
-  \par\vspace{{0.45em}}%
-  \begin{{tcolorbox}}[enhanced, arc=3pt, colback=saffronSurface, colframe=saffronBorder,
-    boxrule=0.5pt, leftrule=2.5pt, borderline west={{2.5pt}}{{0pt}}{{saffronPrimary}},
-    left=9pt, right=9pt, top=6pt, bottom=6pt]
-    {{\sffamily\scriptsize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\ifx&#2&\else\ \textemdash{{}}\ \textmd{{\textit{{#2}}}}\fi\par}}\vspace{{3pt}}
-    {{\sffamily\footnotesize\textbf{{\color{{saffronPrimary}}\saffronPerHundredLabel}}\ \color{{saffronText}}#4\par}}%
-    \ifx&#3&\else\vspace{{2pt}}{{\sffamily\scriptsize\color{{saffronMuted}}#3\par}}\fi
+  \par\needspace{{18mm}}\ifdim\pagegoal>\textheight\global\vsize=\textheight\pagegoal=\textheight\fi
+  \begin{{tcolorbox}}[enhanced, sharp corners, colback=saffronSurface, colframe=saffronBorder,
+    boxrule=0pt, leftrule=2.2pt, toprule=0.4pt, bottomrule=0.4pt,
+    borderline west={{2.2pt}}{{0pt}}{{saffronPrimary}},
+    left=9pt, right=9pt, top=4.5pt, bottom=4.5pt,
+    before skip=3pt, after skip=2pt]
+    {{\sffamily\fontsize{{6.8pt}}{{8.8pt}}\selectfont\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\ifx&#2&\else\ \textemdash{{}}\ \textmd{{\textit{{#2}}}}\fi\par}}\vspace{{2pt}}
+    {{\sffamily\fontsize{{7.8pt}}{{10.8pt}}\selectfont\textbf{{\color{{saffronPrimary}}\saffronPerHundredLabel}}\ \color{{saffronText}}#4\par}}%
+    \ifx&#3&\else\vspace{{1.5pt}}{{\sffamily\fontsize{{7.2pt}}{{10.2pt}}\selectfont\color{{saffronMuted}}#3\par}}\fi
   \end{{tcolorbox}}\par
 }}
 
 \newcommand{{\saffronSchemaRef}}[1]{{%
-  \par\vspace{{0.5em}}\noindent{{\sffamily\scriptsize\itshape\color{{saffronMuted}}\saffronSchemaLabel\ \href{{#1}}{{\textcolor{{saffronPrimary}}{{schema.org/Recipe}}}}}}\par
-}}
-
-\newenvironment{{saffronNote}}[1]{{%
-  \par\vspace{{0.45em}}%
-  \begin{{tcolorbox}}[enhanced, breakable, arc=3pt, colback=saffronSurface,
-    colframe=saffronBorder, coltext=saffronText, boxrule=0.4pt,
-    leftrule=2.5pt, borderline west={{2.5pt}}{{0pt}}{{saffronAccent}},
-    left=9pt, right=9pt, top=6pt, bottom=6pt]%
-  {{\sffamily\footnotesize\bfseries\color{{saffronAccent}}\MakeUppercase{{#1}}\par}}\vspace{{2pt}}%
-}}{{%
-  \end{{tcolorbox}}\par\vspace{{0.4em}}%
+  \par\nopagebreak[4]\vspace{{2.5pt}}\noindent{{\sffamily\fontsize{{6.9pt}}{{9pt}}\selectfont\itshape\color{{saffronMuted}}\saffronSchemaLabel\ \href{{#1}}{{\textcolor{{saffronPrimary}}{{schema.org/Recipe}}}}}}\par
 }}
 
 \newcommand{{\saffronTimer}}[1]{{%
-  \tikz[baseline=(t.base)]\node[rounded corners=2.5pt, draw=saffronSecondary, line width=0.4pt,
-    fill=saffronSurfaceAlt, text=saffronSecondary, inner xsep=3.5pt, inner ysep=1.2pt,
-    font=\sffamily\scriptsize\bfseries](t){{#1}};%
+  \tikz[baseline=(t.base)]\node[rounded corners=2pt, draw=saffronSecondary, line width=0.35pt,
+    fill=saffronSurface, text=saffronSecondary, inner xsep=3.2pt, inner ysep=1pt,
+    font=\sffamily\fontsize{{7.3pt}}{{8.8pt}}\selectfont\bfseries](t){{#1}};%
 }}
 
-%% Running Cookbook Headers & Footers
+%% Running Cookbook Headers & Footers (Recipe Page 1 stays clean via \thispagestyle{{plain}})
 \clearpairofpagestyles
 \KOMAoptions{{headsepline=0.4pt, footsepline=0pt}}
-\setkomafont{{pageheadfoot}}{{\sffamily\fontsize{{8.5pt}}{{10pt}}\selectfont\color{{saffronMuted}}}}
-\setkomafont{{pagenumber}}{{\sffamily\fontsize{{8.5pt}}{{10pt}}\selectfont\bfseries\color{{saffronPrimary}}}}
+\setkomafont{{pageheadfoot}}{{\sffamily\fontsize{{8pt}}{{10pt}}\selectfont\color{{saffronMuted}}}}
+\setkomafont{{pagenumber}}{{\sffamily\fontsize{{8.2pt}}{{10pt}}\selectfont\bfseries\color{{saffronPrimary}}}}
 \automark[section]{{chapter}}
-\lehead{{{short_title_tex}}}
-\rohead{{\leftmark}}
+\lehead{{\leftmark}}
+\lohead{{\leftmark}}
+\rehead{{\rightmark}}
+\rohead{{\rightmark}}
 \ifoot[{logo_footer_cmd}]{{{logo_footer_cmd}}}
 \ofoot[\pagemark]{{\pagemark}}
 \pagestyle{{scrheadings}}
@@ -675,11 +1334,11 @@ def _on_config_inited_saffron_pdf(app: Any, config: Any) -> None:
 
     existing_defaults = dict(getattr(config, "doxtr_theme_defaults", {}) or {})
     config.doxtr_theme_defaults = deep_update(
-        _build_saffron_pdf_defaults(active), existing_defaults
+        existing_defaults, _build_saffron_pdf_defaults(active)
     )
 
     excl = list(getattr(config, "doxtr_image_exclude_patterns", None) or [])
-    for pat in ("saffron_logo_*.png", "*_dark.png", "saffron_part_bg_*", "openrecipe-logo-*"):
+    for pat in ("saffron_logo_*.png", "*_dark.png", "saffron_cover_*", "saffron_part_*", "openrecipe-logo-*"):
         if pat not in excl:
             excl.append(pat)
     config.doxtr_image_exclude_patterns = excl
@@ -690,8 +1349,22 @@ def _on_config_inited_saffron_pdf_preamble(app: Any, config: Any) -> None:
     if str(LATEX_STYLES_DIR) not in style_paths:
         return
     latex_elements = dict(getattr(config, "latex_elements", None) or {})
+    noto_dir = _find_static_noto_sans_dir()
+    fontpkg = str(latex_elements.get("fontpkg", "") or "")
+    if noto_dir is not None and r"\defaultfontfeatures[Noto Sans]" not in fontpkg and r"\usepackage{fontspec}" in fontpkg:
+        noto_feat = (
+            f"\\defaultfontfeatures[Noto Sans]{{Path={noto_dir.as_posix()}/, Extension=.ttf, "
+            "UprightFont=NotoSans-Regular, BoldFont=NotoSans-Bold, "
+            "ItalicFont=NotoSans-Italic, BoldItalicFont=NotoSans-BoldItalic}"
+        )
+        latex_elements["fontpkg"] = fontpkg.replace(
+            r"\usepackage{fontspec}",
+            f"\\usepackage{{fontspec}}\n{noto_feat}",
+            1,
+        )
     preamble = str(latex_elements.get("preamble", "") or "")
     if not preamble or "DOXTR PDF LAYOUT SAFFRON" in preamble:
+        config.latex_elements = latex_elements
         return
     confdir_raw = getattr(app, "confdir", None)
     saffron_pre = _build_saffron_preamble_latex(config, confdir=Path(str(confdir_raw)) if confdir_raw else None)
@@ -701,6 +1374,10 @@ def _on_config_inited_saffron_pdf_preamble(app: Any, config: Any) -> None:
 
 def setup(app: Any) -> dict[str, Any]:
     """Sphinx extension entry point for ``doxtr_pdf_layout_saffron``."""
+    add_config_value_if_missing(app, "doxtr_theme_saffron_hero_darken", 0.30, "env")
+    add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_enabled", True, "env")
+    add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_light", "", "env")
+    add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_dark", "", "env")
     app.setup_extension("doxtr_theme_core")
     register_layout("pdf", "saffron", "doxtr_pdf_layout_saffron", priority=100)
     app.setup_extension("doxtr_pdf_layout_core")

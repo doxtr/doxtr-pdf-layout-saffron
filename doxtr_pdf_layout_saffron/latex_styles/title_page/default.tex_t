@@ -11,54 +11,126 @@
   \begin{titlepage}%
     \thispagestyle{empty}%
     \pagecolor{titlepagecolor}%
-    \begin{tikzpicture}[remember picture, overlay]
-      %% Terracotta top accent band
-      \fill[saffronPrimary]
-        (current page.north west) rectangle ([yshift=-9mm]current page.north east);
-      %% Double editorial frame
-      \draw[saffronBorder, line width=0.9pt]
-        ([xshift=14mm, yshift=-18mm]current page.north west) rectangle ([xshift=-14mm, yshift=16mm]current page.south east);
-      \draw[saffronAccent, line width=0.45pt]
-        ([xshift=16.5mm, yshift=-20.5mm]current page.north west) rectangle ([xshift=-16.5mm, yshift=18.5mm]current page.south east);
-      %% Subtle corner diamonds
-      \foreach \pt/\sx/\sy in {north west/1/-1, north east/-1/-1, south west/1/1, south east/-1/1} {
-        \fill[saffronPrimary] ([xshift=\sx*14mm, yshift=\sy*18mm]current page.\pt) circle (1.6pt);
-      }
-    \end{tikzpicture}%
-    \centering
-    \vspace*{28mm}
-    \ifsaffronShowLogo
-      \includegraphics[height=16mm]{\saffronLogoFile}\par
-      \vspace*{14mm}
+    \ifsaffronCoverBgEnabled
+      \sbox{\saffronHeroBox}{\includegraphics{\saffronCoverBgFile}}%
+      \edef\saffron@coverbgopts{\directlua{
+        local bw = tex.box.saffronHeroBox.width
+        local bh = tex.box.saffronHeroBox.height
+        local tw = tex.dimen.paperwidth
+        local th = tex.dimen.paperheight
+        if bw > 0 and bh > 0 and (bw / bh) > (tw / th) then
+          tex.print("height=" .. tostring(th) .. "sp")
+        else
+          tex.print("width=" .. tostring(tw) .. "sp")
+        end
+      }}%
+      \begin{tikzpicture}[remember picture, overlay]
+        \begin{scope}
+          \clip (current page.south west) rectangle (current page.north east);
+          \node[inner sep=0pt, anchor=center] at (current page.center) {%
+            \expandafter\includegraphics\expandafter[\saffron@coverbgopts]{\saffronCoverBgFile}%
+          };
+        \end{scope}
+        \ifsaffronIsDarkMode
+          \fill[saffronHeroScrim, opacity=0.42]
+            (current page.south west) rectangle (current page.north east);
+        \else
+          \fill[saffronPage, opacity=0.06]
+            (current page.south west) rectangle (current page.north east);
+        \fi
+        %% Centered editorial cover plaque (154mm x 152mm) leaving rich photography top & bottom
+        \fill[saffronPage, opacity=0.92, rounded corners=6pt]
+          ([xshift=-77mm, yshift=-76mm]current page.center) rectangle
+          ([xshift=77mm, yshift=76mm]current page.center);
+        \draw[saffronBorder, line width=0.9pt, rounded corners=6pt]
+          ([xshift=-77mm, yshift=-76mm]current page.center) rectangle
+          ([xshift=77mm, yshift=76mm]current page.center);
+        \draw[saffronAccent, line width=0.45pt, rounded corners=4.5pt]
+          ([xshift=-74mm, yshift=-73mm]current page.center) rectangle
+          ([xshift=74mm, yshift=73mm]current page.center);
+        \foreach \sx/\sy in {-1/1, 1/1, -1/-1, 1/-1} {
+          \fill[saffronPrimary] ([xshift=\sx*77mm, yshift=\sy*76mm]current page.center) circle (1.6pt);
+        }
+        \node[anchor=center, align=center, text width=128mm, inner sep=0pt] at (current page.center) {%
+          \ifsaffronShowLogo
+            \includegraphics[height=14mm]{\saffronLogoFile}\par
+            \vspace{6mm}%
+          \fi
+          \ifx\saffronCoverKicker\empty\else
+            {\sffamily\fontsize{8.5pt}{11pt}\selectfont\bfseries\color{saffronPrimary}\MakeUppercase{\saffronCoverKicker}\par}%
+            \vspace{4mm}%
+          \fi
+          {\color{saffronAccent}\rule{38mm}{1.2pt}\par}%
+          \vspace{6mm}%
+          {\saffronTitleFont\fontsize{34pt}{39pt}\selectfont\color{ddtitlecolor}\saffronCoverTitle\par}%
+          \ifx\saffronCoverSubtitle\empty\else
+            \vspace{4mm}%
+            {\saffronSubtitleFont\fontsize{16.5pt}{21pt}\selectfont\color{ddsubtitlecolor}\saffronCoverSubtitle\par}%
+          \fi
+          \vspace{7mm}%
+          {\color{saffronPrimary}\rule{14mm}{0.8pt}\hspace{4mm}\raisebox{-0.3ex}{\color{saffronAccent}$\diamond$}\hspace{4mm}\rule{14mm}{0.8pt}\par}%
+          \vspace{7mm}%
+          \ifx\saffronCoverAuthor\empty\else
+            {\sffamily\fontsize{11pt}{14pt}\selectfont\bfseries\color{ddauthorcolor}\saffronCoverAuthor\par}%
+            \vspace{2.5mm}%
+          \fi
+          {\sffamily\fontsize{9pt}{12pt}\selectfont\color{dddatecolor}%
+            \ifx\saffronCoverEdition\empty\else \saffronEditionLabel\ \saffronCoverEdition\fi
+            \ifx\saffronCoverDate\empty\else\ifx\saffronCoverEdition\empty\else\hspace{0.7em}\textbar\hspace{0.7em}\fi\saffronCoverDate\fi
+          \par}%
+        };
+      \end{tikzpicture}%
+      \null
     \else
-      \vspace*{8mm}
-    \fi
-    \ifx\saffronCoverKicker\empty\else
-      {\sffamily\fontsize{9.5pt}{12pt}\selectfont\bfseries\color{saffronPrimary}\MakeUppercase{\saffronCoverKicker}\par}
-      \vspace*{6mm}
-    \fi
-    {\color{saffronAccent}\rule{42mm}{1.4pt}\par}
-    \vspace*{12mm}
-    \begin{minipage}{0.80\textwidth}
+      \begin{tikzpicture}[remember picture, overlay]
+        %% Terracotta top accent band
+        \fill[saffronPrimary]
+          (current page.north west) rectangle ([yshift=-9mm]current page.north east);
+        %% Double editorial frame
+        \draw[saffronBorder, line width=0.9pt]
+          ([xshift=14mm, yshift=-18mm]current page.north west) rectangle ([xshift=-14mm, yshift=16mm]current page.south east);
+        \draw[saffronAccent, line width=0.45pt]
+          ([xshift=16.5mm, yshift=-20.5mm]current page.north west) rectangle ([xshift=-16.5mm, yshift=18.5mm]current page.south east);
+        %% Subtle corner diamonds
+        \foreach \pt/\sx/\sy in {north west/1/-1, north east/-1/-1, south west/1/1, south east/-1/1} {
+          \fill[saffronPrimary] ([xshift=\sx*14mm, yshift=\sy*18mm]current page.\pt) circle (1.6pt);
+        }
+      \end{tikzpicture}%
       \centering
-      {\fontsize{34pt}{40pt}\selectfont\bfseries\color{ddtitlecolor}\saffronCoverTitle\par}
-      \ifx\saffronCoverSubtitle\empty\else
-        \vspace*{7mm}
-        {\fontsize{14pt}{20pt}\selectfont\itshape\color{ddsubtitlecolor}\saffronCoverSubtitle\par}
+      \vspace*{28mm}
+      \ifsaffronShowLogo
+        \includegraphics[height=16mm]{\saffronLogoFile}\par
+        \vspace*{14mm}
+      \else
+        \vspace*{8mm}
       \fi
-    \end{minipage}\par
-    \vspace*{14mm}
-    {\color{saffronPrimary}\rule{14mm}{0.8pt}\hspace{4mm}\raisebox{-0.3ex}{\color{saffronAccent}$\diamond$}\hspace{4mm}\rule{14mm}{0.8pt}\par}
-    \vfill
-    \ifx\saffronCoverAuthor\empty\else
-      {\sffamily\fontsize{12pt}{16pt}\selectfont\bfseries\color{ddauthorcolor}\saffronCoverAuthor\par}
-      \vspace*{3mm}
+      \ifx\saffronCoverKicker\empty\else
+        {\sffamily\fontsize{9.5pt}{12pt}\selectfont\bfseries\color{saffronPrimary}\MakeUppercase{\saffronCoverKicker}\par}
+        \vspace*{6mm}
+      \fi
+      {\color{saffronAccent}\rule{42mm}{1.4pt}\par}
+      \vspace*{12mm}
+      \begin{minipage}{0.80\textwidth}
+        \centering
+        {\saffronTitleFont\fontsize{36pt}{42pt}\selectfont\color{ddtitlecolor}\saffronCoverTitle\par}
+        \ifx\saffronCoverSubtitle\empty\else
+          \vspace*{7mm}
+          {\saffronSubtitleFont\fontsize{18pt}{23pt}\selectfont\color{ddsubtitlecolor}\saffronCoverSubtitle\par}
+        \fi
+      \end{minipage}\par
+      \vspace*{14mm}
+      {\color{saffronPrimary}\rule{14mm}{0.8pt}\hspace{4mm}\raisebox{-0.3ex}{\color{saffronAccent}$\diamond$}\hspace{4mm}\rule{14mm}{0.8pt}\par}
+      \vfill
+      \ifx\saffronCoverAuthor\empty\else
+        {\sffamily\fontsize{12pt}{16pt}\selectfont\bfseries\color{ddauthorcolor}\saffronCoverAuthor\par}
+        \vspace*{3mm}
+      \fi
+      {\sffamily\fontsize{9.5pt}{13pt}\selectfont\color{dddatecolor}%
+        \ifx\saffronCoverEdition\empty\else \saffronEditionLabel\ \saffronCoverEdition\fi
+        \ifx\saffronCoverDate\empty\else\ifx\saffronCoverEdition\empty\else\hspace{0.7em}\textbar\hspace{0.7em}\fi\saffronCoverDate\fi
+      \par}
+      \vspace*{20mm}
     \fi
-    {\sffamily\fontsize{9.5pt}{13pt}\selectfont\color{dddatecolor}%
-      \ifx\saffronCoverEdition\empty\else \saffronEditionLabel\ \saffronCoverEdition\fi
-      \ifx\saffronCoverDate\empty\else\ifx\saffronCoverEdition\empty\else\hspace{0.7em}\textbar\hspace{0.7em}\fi\saffronCoverDate\fi
-    \par}
-    \vspace*{20mm}
   \end{titlepage}%
   \restoregeometry%
 

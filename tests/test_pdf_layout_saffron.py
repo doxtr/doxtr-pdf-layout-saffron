@@ -30,14 +30,26 @@ def test_pdf_layout_saffron_registered() -> None:
         assert (pdf_saffron.LATEX_STYLES_DIR / rel).is_file()
 
 
-def _build_pdf(root: Path, *, dark_mode: bool, extra_ext: list[str] | None = None) -> Path:
-    mode = "dark" if dark_mode else "light"
+def _build_pdf(
+    root: Path,
+    *,
+    dark_mode: bool,
+    extra_ext: list[str] | None = None,
+    hero_darken: float | int | str | None = None,
+    tag: str | None = None,
+) -> Path:
+    mode = tag or ("dark" if dark_mode else "light")
     src = root / f"src_{mode}"
     out = root / f"latex_{mode}"
     src.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (480, 300), (195, 110, 58)).save(src / "risotto.png")
 
     exts = extra_ext or ["doxtr_theme_saffron"]
+    darken_line = (
+        f"doxtr_theme_saffron_hero_darken = {hero_darken!r}\n"
+        if hero_darken is not None
+        else ""
+    )
     (src / "conf.py").write_text(
         f"""
 project = "Saffron Test Cookbook"
@@ -45,7 +57,7 @@ author = "Test Chef"
 release = "0.1.0"
 extensions = {exts!r}
 doxtr_dark_mode = {dark_mode}
-""",
+{darken_line}""",
         encoding="utf-8",
     )
     (src / "index.rst").write_text(
@@ -140,11 +152,14 @@ def test_pdf_light_and_dark_compile_and_page2_bg(tmp_path: Path) -> None:
             subprocess.run(["pdftoppm", "-png", "-r", "72", "-f", "1", "-l", "4", str(pdf_path), str(prefix)], check=True)
             pages = sorted(tmp_path.glob(f"pg_{'dark' if dark else 'light'}-*.png"))
             assert len(pages) >= 2
-            # Verify dark mode page 2+ stays dark (never reverts to white!)
+            # Verify dark mode page 2+ stays dark (sample TOC top-left and recipe body below top-third hero)
             if dark:
-                img = Image.open(pages[-1]).convert("RGB")
-                r, g, b = img.getpixel((10, 10))
-                assert (r + g + b) / 3 < 70, f"Dark PDF page reverted light: RGB={(r, g, b)}"
+                img_toc = Image.open(pages[1]).convert("RGB")
+                r, g, b = img_toc.getpixel((10, 10))
+                assert (r + g + b) / 3 < 70, f"Dark PDF page 2 reverted light: RGB={(r, g, b)}"
+                img_rec = Image.open(pages[-1]).convert("RGB")
+                r, g, b = img_rec.getpixel((10, int(img_rec.height * 0.65)))
+                assert (r + g + b) / 3 < 70, f"Dark PDF recipe body reverted light: RGB={(r, g, b)}"
 
 
 def test_pdf_category_parts_light_dark_and_maltese(tmp_path: Path) -> None:
@@ -257,24 +272,94 @@ OpenRecipe Test
             subprocess.run(["pdftoppm", "-png", "-r", "96", "-f", "1", "-l", "5", str(pdf_path), str(prefix)], check=True)
             pages = sorted(tmp_path.glob(f"part_pg_{mode}-*.png"))
             assert len(pages) >= 3
-            # Find the Part divider page via pdftotext per page or check corner variance across rendered pages
+            # Verify Cover page (pages[0]) has cover backdrop artwork and reading-plate contrast
+            cov_im = Image.open(pages[0]).convert("RGB")
+            cw, ch = cov_im.size
+            cov_crop = cov_im.crop((int(cw * 0.04), int(ch * 0.04), int(cw * 0.25), int(ch * 0.18)))
+            cov_patch = list(cov_crop.get_flattened_data() if hasattr(cov_crop, "get_flattened_data") else cov_crop.getdata())
+            cov_lum = [0.299 * r + 0.587 * g + 0.114 * b for r, g, b in cov_patch]
+            assert (max(cov_lum) - min(cov_lum)) > 55, f"Missing cover backdrop artwork ({mode})"
+            pcr, pcg, pcb = cov_im.getpixel((int(cw * 0.5), int(ch * 0.44)))
+            cov_plate_avg = (pcr + pcg + pcb) / 3.0
+            if dark:
+                assert cov_plate_avg < 70, f"Dark cover plaque too bright ({mode}): RGB={(pcr, pcg, pcb)}"
+            else:
+                assert cov_plate_avg > 200, f"Light cover plaque too dark ({mode}): RGB={(pcr, pcg, pcb)}"
+
+            # Verify Part divider artwork on pages[2:] (skipping Cover and TOC)
             found_artwork = False
-            for pg_path in pages:
+            for pg_path in pages[2:]:
                 im = Image.open(pg_path).convert("RGB")
                 pw, ph = im.size
-                # Sample top-left botanical corner patch
+                # Sample top-left artwork corner patch
                 cropped = im.crop((int(pw * 0.04), int(ph * 0.04), int(pw * 0.25), int(ph * 0.20)))
                 patch = list(cropped.get_flattened_data() if hasattr(cropped, "get_flattened_data") else cropped.getdata())
                 lum = [0.299 * r + 0.587 * g + 0.114 * b for r, g, b in patch]
                 spread = max(lum) - min(lum)
                 if spread > 55:
                     found_artwork = True
-                    # Confirm dark vs light background tone in the open center-edge margin
-                    cr, cg, cb = im.getpixel((int(pw * 0.5), int(ph * 0.22)))
+                    # Confirm dark vs light tone inside the centered Part reading plate
+                    cr, cg, cb = im.getpixel((int(pw * 0.5), int(ph * 0.44)))
                     avg_mid = (cr + cg + cb) / 3.0
                     if dark:
-                        assert avg_mid < 70, f"Dark part page center too bright ({mode}): RGB={(cr, cg, cb)}"
+                        assert avg_mid < 70, f"Dark part plate too bright ({mode}): RGB={(cr, cg, cb)}"
                     else:
-                        assert avg_mid > 200, f"Light part page center too dark ({mode}): RGB={(cr, cg, cb)}"
+                        assert avg_mid > 200, f"Light part plate too dark ({mode}): RGB={(cr, cg, cb)}"
                     break
-            assert found_artwork, f"No custom botanical artwork found on Part divider page ({mode})"
+            assert found_artwork, f"No custom artwork found on Part divider page ({mode})"
+
+
+def test_hero_darken_normalization_and_image_helper(tmp_path: Path) -> None:
+    assert pdf_saffron.normalize_hero_darken(None) == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken("") == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken(0.3) == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken(30) == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken("30%") == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken("0%") == pytest.approx(0.0)
+    assert pdf_saffron.normalize_hero_darken(False) == pytest.approx(0.0)
+    assert pdf_saffron.normalize_hero_darken(True) == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken(-5) == pytest.approx(0.0)
+    assert pdf_saffron.normalize_hero_darken(100) == pytest.approx(0.95)
+
+    src = tmp_path / "hero_src.png"
+    dst_30 = tmp_path / "hero_30.png"
+    dst_0 = tmp_path / "hero_0.png"
+    Image.new("RGB", (40, 40), (200, 140, 100)).save(src)
+
+    pdf_saffron.darken_hero_image(src, dst_30, 0.30)
+    r, g, b = Image.open(dst_30).convert("RGB").getpixel((20, 20))
+    assert abs(r - 140) <= 2 and abs(g - 98) <= 2 and abs(b - 70) <= 2, f"Unexpected RGB: {(r, g, b)}"
+
+    pdf_saffron.darken_hero_image(src, dst_0, 0)
+    assert Image.open(dst_0).convert("RGB").getpixel((20, 20)) == (200, 140, 100)
+
+
+def test_pdf_hero_darken_configurable(tmp_path: Path) -> None:
+    if not shutil.which("lualatex") or not shutil.which("make") or not shutil.which("pdftoppm"):
+        pytest.skip("lualatex/make/pdftoppm not installed")
+    pytest.importorskip("doxtr_theme_saffron")
+
+    lums: dict[str, float] = {}
+    for label, val in (("d0", 0.0), ("d30", None), ("d60", 0.60)):
+        out = _build_pdf(tmp_path, dark_mode=False, hero_darken=val, tag=label)
+        proc = subprocess.run(
+            ["make", "-C", str(out), "all-pdf", "LATEXOPTS=-interaction=nonstopmode"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        pdfs = list(out.glob("*.pdf"))
+        assert pdfs, f"LuaLaTeX failed ({label}): {proc.stdout[-1500:]}\n{proc.stderr[-1000:]}"
+        prefix = tmp_path / f"darken_{label}"
+        subprocess.run(
+            ["pdftoppm", "-png", "-r", "96", "-f", "1", "-l", "4", str(pdfs[0]), str(prefix)],
+            check=True,
+        )
+        rec_page = sorted(tmp_path.glob(f"darken_{label}-*.png"))[-1]
+        im = Image.open(rec_page).convert("RGB")
+        r, g, b = im.getpixel((int(im.width * 0.5), int(im.height * 0.14)))
+        lums[label] = 0.299 * r + 0.587 * g + 0.114 * b
+
+    assert lums["d0"] > lums["d30"] > lums["d60"], f"Expected darkening order, got {lums}"
+    drop = (lums["d0"] - lums["d30"]) / lums["d0"]
+    assert 0.22 <= drop <= 0.42, f"Expected ~30% luminance drop at default setting, got {drop:.3f} ({lums})"
