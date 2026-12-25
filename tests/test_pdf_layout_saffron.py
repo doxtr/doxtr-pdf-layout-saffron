@@ -310,28 +310,45 @@ OpenRecipe Test
 
 
 def test_hero_darken_normalization_and_image_helper(tmp_path: Path) -> None:
-    assert pdf_saffron.normalize_hero_darken(None) == pytest.approx(0.30)
-    assert pdf_saffron.normalize_hero_darken("") == pytest.approx(0.30)
-    assert pdf_saffron.normalize_hero_darken(0.3) == pytest.approx(0.30)
-    assert pdf_saffron.normalize_hero_darken(30) == pytest.approx(0.30)
-    assert pdf_saffron.normalize_hero_darken("30%") == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken(None) == pytest.approx(0.55)
+    assert pdf_saffron.normalize_hero_darken("") == pytest.approx(0.55)
+    assert pdf_saffron.normalize_hero_darken(0.55) == pytest.approx(0.55)
+    assert pdf_saffron.normalize_hero_darken(55) == pytest.approx(0.55)
+    assert pdf_saffron.normalize_hero_darken("55%") == pytest.approx(0.55)
     assert pdf_saffron.normalize_hero_darken("0%") == pytest.approx(0.0)
     assert pdf_saffron.normalize_hero_darken(False) == pytest.approx(0.0)
-    assert pdf_saffron.normalize_hero_darken(True) == pytest.approx(0.30)
+    assert pdf_saffron.normalize_hero_darken(True) == pytest.approx(0.55)
     assert pdf_saffron.normalize_hero_darken(-5) == pytest.approx(0.0)
     assert pdf_saffron.normalize_hero_darken(100) == pytest.approx(0.95)
 
     src = tmp_path / "hero_src.png"
-    dst_30 = tmp_path / "hero_30.png"
+    dst_55 = tmp_path / "hero_55.png"
     dst_0 = tmp_path / "hero_0.png"
-    Image.new("RGB", (40, 40), (200, 140, 100)).save(src)
+    Image.new("RGB", (40, 80), (200, 140, 100)).save(src)
 
-    pdf_saffron.darken_hero_image(src, dst_30, 0.30)
-    r, g, b = Image.open(dst_30).convert("RGB").getpixel((20, 20))
-    assert abs(r - 140) <= 2 and abs(g - 98) <= 2 and abs(b - 70) <= 2, f"Unexpected RGB: {(r, g, b)}"
+    pdf_saffron.darken_hero_image(src, dst_55, 0.55)
+    im_55 = Image.open(dst_55).convert("RGB")
+    r_top, g_top, b_top = im_55.getpixel((20, 0))
+    assert abs(r_top - 200) <= 2 and abs(g_top - 140) <= 2 and abs(b_top - 100) <= 2, (
+        f"Top row should stay transparent: {(r_top, g_top, b_top)}"
+    )
+    r_q1, g_q1, b_q1 = im_55.getpixel((20, 20))
+    assert abs(r_q1 - 145) <= 4 and abs(g_q1 - 102) <= 4 and abs(b_q1 - 73) <= 4, (
+        f"Upper quarter should be ~27.5% dimmed: {(r_q1, g_q1, b_q1)}"
+    )
+    r_mid, g_mid, b_mid = im_55.getpixel((20, 40))
+    r_bot, g_bot, b_bot = im_55.getpixel((20, 79))
+    assert abs(r_mid - 90) <= 3 and abs(g_mid - 63) <= 3 and abs(b_mid - 45) <= 3, (
+        f"Midpoint should be 55% dimmed: {(r_mid, g_mid, b_mid)}"
+    )
+    assert abs(r_bot - 90) <= 3 and abs(g_bot - 63) <= 3 and abs(b_bot - 45) <= 3, (
+        f"Bottom row should stay fixed at 55% dimmed: {(r_bot, g_bot, b_bot)}"
+    )
 
     pdf_saffron.darken_hero_image(src, dst_0, 0)
-    assert Image.open(dst_0).convert("RGB").getpixel((20, 20)) == (200, 140, 100)
+    im_0 = Image.open(dst_0).convert("RGB")
+    for y in (0, 40, 79):
+        assert im_0.getpixel((20, y)) == (200, 140, 100)
 
 
 def test_pdf_hero_darken_configurable(tmp_path: Path) -> None:
@@ -339,8 +356,16 @@ def test_pdf_hero_darken_configurable(tmp_path: Path) -> None:
         pytest.skip("lualatex/make/pdftoppm not installed")
     pytest.importorskip("doxtr_theme_saffron")
 
-    lums: dict[str, float] = {}
-    for label, val in (("d0", 0.0), ("d30", None), ("d60", 0.60)):
+    top_lums: dict[str, float] = {}
+    q1_lums: dict[str, float] = {}
+    low1_lums: dict[str, float] = {}
+    low2_lums: dict[str, float] = {}
+
+    def _lum(im: Image.Image, x: int, y: int) -> float:
+        r, g, b = im.getpixel((x, y))
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
+    for label, val in (("d0", 0.0), ("d55", None), ("d75", 0.75)):
         out = _build_pdf(tmp_path, dark_mode=False, hero_darken=val, tag=label)
         proc = subprocess.run(
             ["make", "-C", str(out), "all-pdf", "LATEXOPTS=-interaction=nonstopmode"],
@@ -350,6 +375,17 @@ def test_pdf_hero_darken_configurable(tmp_path: Path) -> None:
         )
         pdfs = list(out.glob("*.pdf"))
         assert pdfs, f"LuaLaTeX failed ({label}): {proc.stdout[-1500:]}\n{proc.stderr[-1000:]}"
+
+        if shutil.which("qpdf"):
+            qdf = tmp_path / f"{label}_qdf.pdf"
+            subprocess.run(
+                ["qpdf", "--qdf", "--object-streams=disable", str(pdfs[0]), str(qdf)],
+                check=True,
+            )
+            assert b"/Luminosity" not in qdf.read_bytes(), (
+                f"Found Apple-PDFKit-incompatible /S /Luminosity soft mask in {label} PDF"
+            )
+
         prefix = tmp_path / f"darken_{label}"
         subprocess.run(
             ["pdftoppm", "-png", "-r", "96", "-f", "1", "-l", "4", str(pdfs[0]), str(prefix)],
@@ -357,9 +393,20 @@ def test_pdf_hero_darken_configurable(tmp_path: Path) -> None:
         )
         rec_page = sorted(tmp_path.glob(f"darken_{label}-*.png"))[-1]
         im = Image.open(rec_page).convert("RGB")
-        r, g, b = im.getpixel((int(im.width * 0.5), int(im.height * 0.14)))
-        lums[label] = 0.299 * r + 0.587 * g + 0.114 * b
+        x = int(im.width * 0.90)
+        top_lums[label] = _lum(im, x, int(im.height * 0.01))
+        q1_lums[label] = _lum(im, x, int(im.height * 0.071))
+        low1_lums[label] = _lum(im, x, int(im.height * 0.165))
+        low2_lums[label] = _lum(im, x, int(im.height * 0.22))
 
-    assert lums["d0"] > lums["d30"] > lums["d60"], f"Expected darkening order, got {lums}"
-    drop = (lums["d0"] - lums["d30"]) / lums["d0"]
-    assert 0.22 <= drop <= 0.42, f"Expected ~30% luminance drop at default setting, got {drop:.3f} ({lums})"
+    assert abs(top_lums["d0"] - top_lums["d55"]) <= 8, f"Top edge not transparent: {top_lums}"
+    assert abs(top_lums["d0"] - top_lums["d75"]) <= 8, f"Top edge not transparent: {top_lums}"
+
+    assert q1_lums["d0"] > q1_lums["d55"] > q1_lums["d75"], f"Expected q1 gradient order, got {q1_lums}"
+    q1_drop = (q1_lums["d0"] - q1_lums["d55"]) / q1_lums["d0"]
+    assert 0.20 <= q1_drop <= 0.36, f"Expected ~27.5% q1 drop at default 0.55, got {q1_drop:.3f} ({q1_lums})"
+
+    for name, lums in (("low1", low1_lums), ("low2", low2_lums)):
+        assert lums["d0"] > lums["d55"] > lums["d75"], f"Expected {name} dimming order, got {lums}"
+        drop = (lums["d0"] - lums["d55"]) / lums["d0"]
+        assert 0.47 <= drop <= 0.63, f"Expected ~55% {name} drop at default 0.55, got {drop:.3f} ({lums})"

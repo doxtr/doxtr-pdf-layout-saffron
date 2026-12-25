@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any
 import unicodedata
 
@@ -19,7 +20,7 @@ from doxtr_theme_core import (
     resolve_theme_palettes,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 LATEX_STYLES_DIR = PACKAGE_DIR / "latex_styles"
@@ -501,11 +502,14 @@ def _fold_part_key(raw: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
 
 
-def normalize_hero_darken(value: Any, *, default: float = 0.30) -> float:
+DEFAULT_HERO_DARKEN = 0.55
+
+
+def normalize_hero_darken(value: Any, *, default: float = DEFAULT_HERO_DARKEN) -> float:
     """Normalize hero darkening setting to a float fraction in ``[0.0, 0.95]``.
 
-    Accepts ``None``/``""`` (default ``0.30``), booleans (``False -> 0.0``,
-    ``True -> default``), fractions (``0.30``), percentages (``30``, ``"30%"``),
+    Accepts ``None``/``""`` (default ``0.55``), booleans (``False -> 0.0``,
+    ``True -> default``), fractions (``0.55``), percentages (``55``, ``"55%"``),
     and clamps out-of-range values safely.
     """
     if value is None or value == "":
@@ -529,35 +533,148 @@ def normalize_hero_darken(value: Any, *, default: float = 0.30) -> float:
     return max(0.0, min(0.95, num))
 
 
+def _hero_darken_alpha(t: float, frac: float) -> float:
+    """Return black dimming alpha at vertical position ``t in [0.0, 1.0]``.
+
+    Linearly ramps from ``0.0`` (transparent) at the top (``t = 0.0``) to
+    ``frac`` at the midpoint (``t = 0.5``), then holds a fixed ``frac`` across
+    the entire lower half (``0.5 <= t <= 1.0``).
+    """
+    if frac <= 0.0:
+        return 0.0
+    pos = max(0.0, min(1.0, float(t)))
+    if pos < 0.5:
+        return frac * (pos / 0.5)
+    return frac
+
+
+def _hero_scrim_alpha(t: float) -> float:
+    """Return warm espresso bottom readability scrim alpha at ``t in [0.0, 1.0]``."""
+    u = min(1.0, max(0.0, float(t) / 0.92))
+    return 0.62 * (3.0 * u * u - 2.0 * u * u * u)
+
+
+def build_hero_overlay_png(
+    dst_path: Path | str,
+    darken: float | int | str = DEFAULT_HERO_DARKEN,
+    *,
+    include_scrim: bool = True,
+    width: int = 16,
+    height: int = 512,
+    clamp_darken: bool = True,
+) -> Path:
+    """Generate a standard RGBA PNG hero gradient + lower-half dim overlay.
+
+    Avoids TikZ ``path fading`` (``/SMask /S /Luminosity`` Form XObjects), which
+    Apple Quartz/PDFKit can drop or mis-render.
+    """
+    from PIL import Image
+
+    frac = (
+        normalize_hero_darken(darken)
+        if clamp_darken
+        else max(0.0, min(1.0, float(darken)))
+    )
+    scrim_rgb = (18, 13, 10)  # #120D0A warm espresso
+    w = max(1, int(width))
+    h = max(2, int(height))
+    img = Image.new("RGBA", (w, h))
+    pixels: list[tuple[int, int, int, int]] = []
+    denom = float(h - 1)
+    for y in range(h):
+        t = y / denom
+        a1 = _hero_darken_alpha(t, frac)
+        a2 = _hero_scrim_alpha(t) if include_scrim else 0.0
+        a_out = a1 + a2 * (1.0 - a1)
+        if a_out > 0.0:
+            rem = a2 * (1.0 - a1) / a_out
+            r = round(scrim_rgb[0] * rem)
+            g = round(scrim_rgb[1] * rem)
+            b = round(scrim_rgb[2] * rem)
+            a = round(255.0 * a_out)
+            row_px = (r, g, b, a)
+        else:
+            row_px = (0, 0, 0, 0)
+        pixels.extend([row_px] * w)
+    img.putdata(pixels)
+    dst = Path(dst_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dst, "PNG", optimize=True)
+    return dst
+
+
 def darken_hero_image(
     src_path: Path | str,
     dst_path: Path | str,
-    amount: float | int | str = 0.30,
+    amount: float | int | str = DEFAULT_HERO_DARKEN,
 ) -> Path:
-    """Darken a recipe hero image by ``amount`` (default 30%) via Pillow."""
-    from PIL import Image, ImageEnhance
+    """Apply the upper-half gradient and fixed lower-half dim (default 55%) via Pillow."""
+    from PIL import Image
 
     frac = normalize_hero_darken(amount)
-    factor = 1.0 - frac
     src = Path(src_path)
     dst = Path(dst_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
         has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
-        if has_alpha:
-            rgba = im.convert("RGBA")
-            alpha = rgba.getchannel("A")
-            rgb = ImageEnhance.Brightness(rgba.convert("RGB")).enhance(factor)
-            out = rgb.convert("RGBA")
-            out.putalpha(alpha)
+        base_rgba = im.convert("RGBA")
+        alpha_orig = base_rgba.getchannel("A") if has_alpha else None
+        rgb_rgba = base_rgba.convert("RGB").convert("RGBA")
+        if frac > 0.0:
+            w, h = rgb_rgba.size
+            denom = float(max(1, h - 1))
+            overlay = Image.new("RGBA", (w, h))
+            px: list[tuple[int, int, int, int]] = []
+            for y in range(h):
+                a = round(255.0 * _hero_darken_alpha(y / denom, frac))
+                px.extend([(0, 0, 0, a)] * w)
+            overlay.putdata(px)
+            composited = Image.alpha_composite(rgb_rgba, overlay)
         else:
-            out = ImageEnhance.Brightness(im.convert("RGB")).enhance(factor)
+            composited = rgb_rgba
+        if alpha_orig is not None:
+            out = composited.convert("RGBA")
+            out.putalpha(alpha_orig)
+        else:
+            out = composited.convert("RGB")
         suffix = dst.suffix.lower()
         if suffix in (".jpg", ".jpeg"):
             out.convert("RGB").save(dst, "JPEG", quality=90, optimize=True)
         else:
             out.save(dst)
     return dst
+
+
+def _resolve_hero_overlay_files(
+    config: Any,
+    *,
+    hero_darken: float,
+    work_dir: Path | None,
+) -> tuple[str, str, str]:
+    """Build per-build hero gradient overlay PNG and register fallback masks."""
+    target_dir = work_dir if work_dir is not None else (Path(tempfile.gettempdir()) / "doxtr_saffron_pdf")
+    overlay_path = target_dir / "saffron_hero_overlay.png"
+    build_hero_overlay_png(overlay_path, darken=hero_darken, include_scrim=True)
+
+    additional = [
+        p for p in list(getattr(config, "latex_additional_files", []) or [])
+        if Path(str(p)).name != overlay_path.name
+    ]
+    additional.append(str(overlay_path.resolve()))
+
+    scrim_path = ASSETS_DIR / "saffron_hero_scrim.png"
+    mask_path = ASSETS_DIR / "saffron_hero_darken_mask.png"
+    for bundled in (scrim_path, mask_path):
+        if bundled.is_file():
+            abs_str = str(bundled.resolve())
+            if abs_str not in additional:
+                additional.append(abs_str)
+    config.latex_additional_files = additional
+    return (
+        overlay_path.name,
+        scrim_path.name if scrim_path.is_file() else "",
+        mask_path.name if mask_path.is_file() else "",
+    )
 
 
 def _resolve_part_bg_map(config: Any, *, is_dark: bool, confdir: Path | None) -> dict[str, str]:
@@ -629,7 +746,12 @@ def _resolve_part_bg_map(config: Any, *, is_dark: bool, confdir: Path | None) ->
     return mapping
 
 
-def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -> str:
+def _build_saffron_preamble_latex(
+    config: Any,
+    *,
+    confdir: Path | None = None,
+    work_dir: Path | None = None,
+) -> str:
     spec, light_pal, dark_pal, _wcag, _dbg, scheme = resolve_theme_palettes(config)
     is_dark = bool(getattr(config, "doxtr_dark_mode", False)) or scheme == "dark"
     pal = dark_pal if is_dark else light_pal
@@ -675,8 +797,15 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
         rf"\expandafter\def\csname saffron@partbg@{k}\endcsname{{{v}}}"
         for k, v in sorted(part_bg_map.items())
     )
-    hero_darken = normalize_hero_darken(getattr(config, "doxtr_theme_saffron_hero_darken", 0.30))
+    hero_darken = normalize_hero_darken(
+        getattr(config, "doxtr_theme_saffron_hero_darken", DEFAULT_HERO_DARKEN)
+    )
     hero_darken_str = f"{hero_darken:.3f}"
+    hero_overlay_file, hero_scrim_file, hero_darken_mask_file = _resolve_hero_overlay_files(
+        config,
+        hero_darken=hero_darken,
+        work_dir=work_dir,
+    )
 
     per_100_label = _escape_latex(f"{_i18n_t(lang, 'recipe.per_100g_mixed', default='Per 100 g (mixed)')}:")
     schema_label_raw = _i18n_t(lang, "recipe.standard", default="Standard")
@@ -730,7 +859,6 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 \definecolor{{saffronHeroGold}}{{HTML}}{{F2BE54}}
 
 \usepackage{{paracol}}
-\usetikzlibrary{{fadings}}
 %% Matching-style HarfBuzz fallbacks for glyphs missing from display fonts (e.g. Maltese ĊċĠġĦħŻż)
 \directlua{{
   if luaotfload and luaotfload.add_fallback then
@@ -778,17 +906,6 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 }}{{%
   \newcommand{{\saffronMarkerFont}}{{\sffamily\bfseries}}%
 }}}}}}
-\tikzfading[name=saffronHeroFade,
-  top color=transparent!100,
-  middle color=transparent!58,
-  bottom color=transparent!10]
-\tikzfading[name=saffronHeroFadeDeep,
-  top color=transparent!100,
-  middle color=transparent!62,
-  bottom color=transparent!4]
-\tikzfading[name=saffronHeroFadeTop,
-  top color=transparent!48,
-  bottom color=transparent!100]
 
 \newif\ifsaffronShowLogo
 {show_logo_flag}
@@ -1026,6 +1143,10 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
 }}
 
 \newcommand{{\saffronHeroDarken}}{{{hero_darken_str}}}
+\newcommand{{\saffronHeroDarkenBaked}}{{{hero_darken_str}}}
+\newcommand{{\saffronHeroOverlayFile}}{{{hero_overlay_file}}}
+\newcommand{{\saffronHeroScrimFile}}{{{hero_scrim_file}}}
+\newcommand{{\saffronHeroDarkenMaskFile}}{{{hero_darken_mask_file}}}
 \newcommand{{\saffronSetHeroDarken}}[1]{{\renewcommand{{\saffronHeroDarken}}{{#1}}}}
 \newcommand{{\saffronRecipeHeroImage}}[1]{{\gdef\saffronHeroImgFile{{#1}}}}
 \newcommand{{\saffronRecipeLocalizedName}}[1]{{\gdef\saffronCardLocName{{#1}}}}
@@ -1093,18 +1214,21 @@ def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -
           \expandafter\includegraphics\expandafter[\saffron@coveropts]{{\saffronHeroImgFile}}%
         }};
       \end{{scope}}
-      %% Automatic configurable uniform hero image darkening (default 0.30 = 30%)
-      \ifdim\saffronHeroDarken pt>0pt
-        \fill[black, opacity=\saffronHeroDarken]
-          (current page.north west) rectangle ([yshift=-84mm]current page.north east);
+      %% Apple-PDFKit-safe RGBA PNG overlay: transparent top -> configured midpoint dim -> fixed lower-half dim + espresso scrim
+      \ifx\saffronHeroDarken\saffronHeroDarkenBaked
+        \node[inner sep=0pt, anchor=north west] at (current page.north west) {{%
+          \includegraphics[width=\paperwidth, height=84mm, keepaspectratio=false]{{\saffronHeroOverlayFile}}%
+        }};
+      \else
+        \node[inner sep=0pt, anchor=north west] at (current page.north west) {{%
+          \includegraphics[width=\paperwidth, height=84mm, keepaspectratio=false]{{\saffronHeroScrimFile}}%
+        }};
+        \ifdim\saffronHeroDarken pt>0pt
+          \node[inner sep=0pt, anchor=north west, opacity=\saffronHeroDarken] at (current page.north west) {{%
+            \includegraphics[width=\paperwidth, height=84mm, keepaspectratio=false]{{\saffronHeroDarkenMaskFile}}%
+          }};
+        \fi
       \fi
-      %% Smooth continuous multi-stop espresso scrim (re-balanced for darkened hero) + top vignette
-      \fill[saffronHeroScrim, path fading=saffronHeroFadeTop, opacity=0.28]
-        (current page.north west) rectangle ([yshift=-25mm]current page.north east);
-      \fill[saffronHeroScrim, path fading=saffronHeroFade, opacity=0.58]
-        (current page.north west) rectangle ([yshift=-84mm]current page.north east);
-      \fill[saffronHeroScrim, path fading=saffronHeroFadeDeep, opacity=0.68]
-        ([yshift=-31mm]current page.north west) rectangle ([yshift=-84mm]current page.north east);
       %% Subtle warm bottom rule & crisp inset hairline
       \fill[saffronPrimary]
         ([yshift=-84mm]current page.north west) rectangle ([yshift=-85.2mm]current page.north east);
@@ -1338,7 +1462,7 @@ def _on_config_inited_saffron_pdf(app: Any, config: Any) -> None:
     )
 
     excl = list(getattr(config, "doxtr_image_exclude_patterns", None) or [])
-    for pat in ("saffron_logo_*.png", "*_dark.png", "saffron_cover_*", "saffron_part_*", "openrecipe-logo-*"):
+    for pat in ("saffron_logo_*.png", "*_dark.png", "saffron_cover_*", "saffron_part_*", "saffron_hero_*", "openrecipe-logo-*"):
         if pat not in excl:
             excl.append(pat)
     config.doxtr_image_exclude_patterns = excl
@@ -1367,14 +1491,19 @@ def _on_config_inited_saffron_pdf_preamble(app: Any, config: Any) -> None:
         config.latex_elements = latex_elements
         return
     confdir_raw = getattr(app, "confdir", None)
-    saffron_pre = _build_saffron_preamble_latex(config, confdir=Path(str(confdir_raw)) if confdir_raw else None)
+    doctreedir_raw = getattr(app, "doctreedir", None)
+    saffron_pre = _build_saffron_preamble_latex(
+        config,
+        confdir=Path(str(confdir_raw)) if confdir_raw else None,
+        work_dir=Path(str(doctreedir_raw)) if doctreedir_raw else None,
+    )
     latex_elements["preamble"] = f"{preamble}\n{saffron_pre}"
     config.latex_elements = latex_elements
 
 
 def setup(app: Any) -> dict[str, Any]:
     """Sphinx extension entry point for ``doxtr_pdf_layout_saffron``."""
-    add_config_value_if_missing(app, "doxtr_theme_saffron_hero_darken", 0.30, "env")
+    add_config_value_if_missing(app, "doxtr_theme_saffron_hero_darken", DEFAULT_HERO_DARKEN, "env")
     add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_enabled", True, "env")
     add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_light", "", "env")
     add_config_value_if_missing(app, "doxtr_theme_saffron_cover_bg_dark", "", "env")
