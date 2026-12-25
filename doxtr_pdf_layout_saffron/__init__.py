@@ -14,10 +14,26 @@ from doxtr_theme_core import (
     resolve_theme_palettes,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 LATEX_STYLES_DIR = PACKAGE_DIR / "latex_styles"
+ASSETS_DIR = PACKAGE_DIR / "assets"
+
+try:
+    from doxtr_theme_saffron.i18n import normalize_lang as _normalize_lang, t as _i18n_t
+except Exception:  # pragma: no cover - standalone fallback without doxtr-theme-saffron
+    def _normalize_lang(raw: str | None, *, fallback: str = "en") -> str:
+        code = str(raw or "").strip().lower().replace("_", "-").split("-", 1)[0]
+        return code if code in {"en", "de", "fr", "it", "es", "mt"} else fallback
+
+    def _i18n_t(lang: str | None, key: str, default: str | None = None, **kwargs: Any) -> str:
+        fallbacks = {
+            "recipe.per_100g_mixed": "Per 100 g (mixed)",
+            "recipe.standard": "Recipe standard",
+            "pdf.edition": "Edition",
+        }
+        return str(default or fallbacks.get(key, key))
 
 register_layout(
     "pdf",
@@ -170,12 +186,15 @@ def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
         },
         "parts": {
             "font": h_font,
-            "color": "dd:primary",
+            "size": r"\fontsize{30pt}{36pt}\selectfont",
+            "color": "dd:text",
             "number_font": sans,
-            "number_color": "dd:accent",
+            "number_color": "dd:primary",
             "number_part_font": sans,
-            "number_part_color": "dd:text_muted",
+            "number_part_size": r"\fontsize{11pt}{14pt}\selectfont",
+            "number_part_color": "dd:primary",
             "number_number_font": h_font,
+            "number_number_size": r"\fontsize{16pt}{20pt}\selectfont",
             "number_number_color": "dd:accent",
         },
         "epigraphs": {
@@ -323,10 +342,64 @@ def _build_saffron_pdf_defaults(spec: Any = None) -> dict[str, Any]:
     }
 
 
-def _build_saffron_preamble_latex(config: Any) -> str:
+def _resolve_logo_file(config: Any, spec: Any, *, is_dark: bool, confdir: Path | None) -> str:
+    custom_logo = getattr(config, "latex_logo", None)
+    if custom_logo:
+        raw_path = Path(str(custom_logo))
+        if not raw_path.is_file() and confdir is not None:
+            raw_path = confdir / raw_path
+        if is_dark and raw_path.is_file():
+            stem = raw_path.stem
+            for light_suf, dark_suf in (("-light", "-dark"), ("_light", "_dark")):
+                if stem.endswith(light_suf):
+                    dark_cand = raw_path.with_name(stem[: -len(light_suf)] + dark_suf + raw_path.suffix)
+                    if dark_cand.is_file():
+                        raw_path = dark_cand
+                        break
+        if raw_path.is_file():
+            if str(raw_path) not in config.latex_additional_files:
+                config.latex_additional_files.append(str(raw_path))
+            return raw_path.name
+    branding = getattr(spec, "branding", None)
+    cand = getattr(branding, "logo_dark" if is_dark else "logo_light", "") if branding else ""
+    if cand and Path(cand).is_file():
+        if cand not in config.latex_additional_files:
+            config.latex_additional_files.append(cand)
+        return Path(cand).name
+    return ""
+
+
+def _resolve_part_bg_file(config: Any, *, is_dark: bool, confdir: Path | None) -> str:
+    enabled = bool(getattr(config, "doxtr_theme_saffron_part_bg_enabled", True))
+    if not enabled:
+        return ""
+    override_attr = "doxtr_theme_saffron_part_bg_dark" if is_dark else "doxtr_theme_saffron_part_bg_light"
+    override_raw = str(getattr(config, override_attr, "") or "").strip()
+    cand_path: Path | None = None
+    if override_raw:
+        p = Path(override_raw)
+        if not p.is_file() and confdir is not None:
+            p = confdir / p
+        if p.is_file():
+            cand_path = p
+    if cand_path is None:
+        default_name = "saffron_part_bg_dark.jpg" if is_dark else "saffron_part_bg_light.jpg"
+        default_path = ASSETS_DIR / default_name
+        if default_path.is_file():
+            cand_path = default_path
+    if cand_path is None:
+        return ""
+    abs_str = str(cand_path.resolve())
+    if abs_str not in config.latex_additional_files:
+        config.latex_additional_files.append(abs_str)
+    return cand_path.name
+
+
+def _build_saffron_preamble_latex(config: Any, *, confdir: Path | None = None) -> str:
     spec, light_pal, dark_pal, _wcag, _dbg, scheme = resolve_theme_palettes(config)
     is_dark = bool(getattr(config, "doxtr_dark_mode", False)) or scheme == "dark"
     pal = dark_pal if is_dark else light_pal
+    lang = _normalize_lang(getattr(config, "language", "en"))
 
     primary_rgb = _hex_to_rgb_str(pal.get("primary", "#A83B1A"))
     on_primary_rgb = _hex_to_rgb_str(pal.get("on_primary", "#FFFFFF"))
@@ -352,18 +425,35 @@ def _build_saffron_preamble_latex(config: Any) -> str:
     logo_file = ""
     show_logo = bool(getattr(config, "doxtr_theme_saffron_show_logo", True))
     if show_logo:
-        custom_logo = getattr(config, "latex_logo", None)
-        if custom_logo and Path(str(custom_logo)).is_file():
-            logo_file = Path(str(custom_logo)).name
-            if str(custom_logo) not in config.latex_additional_files:
-                config.latex_additional_files.append(str(custom_logo))
-        else:
-            branding = getattr(spec, "branding", None)
-            cand = getattr(branding, "logo_dark" if is_dark else "logo_light", "") if branding else ""
-            if cand and Path(cand).is_file():
-                logo_file = Path(cand).name
-                if cand not in config.latex_additional_files:
-                    config.latex_additional_files.append(cand)
+        logo_file = _resolve_logo_file(config, spec, is_dark=is_dark, confdir=confdir)
+
+    part_bg_file = _resolve_part_bg_file(config, is_dark=is_dark, confdir=confdir)
+    part_bg_flag = r"\saffronPartBgEnabledtrue" if part_bg_file else r"\saffronPartBgEnabledfalse"
+
+    per_100_label = _escape_latex(f"{_i18n_t(lang, 'recipe.per_100g_mixed', default='Per 100 g (mixed)')}:")
+    schema_label_raw = _i18n_t(lang, "recipe.standard", default="Standard")
+    schema_label = _escape_latex("Recipe standard:" if lang == "en" else f"{schema_label_raw}:")
+    edition_label = _escape_latex(_i18n_t(lang, "pdf.edition", default="Edition"))
+
+    mt_babel_block = ""
+    if lang == "mt":
+        mt_babel_block = r"""
+%% Maltese sectioning labels (Sphinx ExtBabel falls back to English for 'mt')
+\makeatletter
+\newcommand{\saffronApplyMalteseLabels}{%
+  \renewcommand{\partname}{Taqsima}%
+  \renewcommand{\chaptername}{Kapitlu}%
+  \renewcommand{\contentsname}{Werrej}%
+  \renewcommand{\figurename}{Figura}%
+  \renewcommand{\tablename}{Tabella}%
+  \renewcommand{\indexname}{Indi\v{c}i}%
+}
+\@ifundefined{captionsenglish}{}{\addto\captionsenglish{\saffronApplyMalteseLabels}}
+\@ifundefined{addto}{}{\@ifundefined{extrasenglish}{}{\addto\extrasenglish{\saffronApplyMalteseLabels}}}
+\AtBeginDocument{\saffronApplyMalteseLabels}
+\@ifundefined{AfterEndPreamble}{}{\AfterEndPreamble{\saffronApplyMalteseLabels}}
+\makeatother
+"""
 
     show_logo_flag = r"\saffronShowLogotrue" if logo_file else r"\saffronShowLogofalse"
     logo_footer_cmd = (
@@ -388,6 +478,9 @@ def _build_saffron_preamble_latex(config: Any) -> str:
 
 \newif\ifsaffronShowLogo
 {show_logo_flag}
+\newif\ifsaffronPartBgEnabled
+{part_bg_flag}
+\newcommand{{\saffronPartBgFile}}{{{part_bg_file}}}
 \newcommand{{\saffronCoverTitle}}{{{_escape_latex(project_title)}}}
 \newcommand{{\saffronCoverSubtitle}}{{{_escape_latex(subtitle)}}}
 \newcommand{{\saffronCoverKicker}}{{{_escape_latex(kicker)}}}
@@ -395,10 +488,51 @@ def _build_saffron_preamble_latex(config: Any) -> str:
 \newcommand{{\saffronCoverEdition}}{{{_escape_latex(edition)}}}
 \newcommand{{\saffronCoverDate}}{{{_escape_latex(date_str)}}}
 \newcommand{{\saffronLogoFile}}{{{logo_file}}}
-
+\newcommand{{\saffronPerHundredLabel}}{{{per_100_label}}}
+\newcommand{{\saffronSchemaLabel}}{{{schema_label}}}
+\newcommand{{\saffronEditionLabel}}{{{edition_label}}}
+{mt_babel_block}
 \clubpenalty=10000
 \widowpenalty=10000
 \KOMAoptions{{headheight=20pt}}
+
+%% Custom Saffron Category Part Divider Background (Light & Dark Mode)
+\makeatletter
+\ifsaffronPartBgEnabled
+  \renewcommand*{{\partheadstartvskip}}{{%
+    \thispagestyle{{empty}}%
+    \null
+  }}
+  \renewcommand*{{\partlineswithprefixformat}}[3]{{%
+    \begin{{tikzpicture}}[remember picture, overlay]
+      \node[inner sep=0pt, anchor=center] at (current page.center) {{%
+        \includegraphics[width=\paperwidth,height=\paperheight]{{\saffronPartBgFile}}%
+      }};
+      %% Editorial parchment/espresso reading plate centered on physical page
+      \fill[saffronPage, opacity=0.88, rounded corners=6pt]
+        ([xshift=-74mm,yshift=-36mm]current page.center) rectangle
+        ([xshift=74mm,yshift=36mm]current page.center);
+      \draw[saffronBorder, line width=0.85pt, rounded corners=6pt]
+        ([xshift=-74mm,yshift=-36mm]current page.center) rectangle
+        ([xshift=74mm,yshift=36mm]current page.center);
+      \draw[saffronAccent, line width=0.45pt, rounded corners=4.5pt]
+        ([xshift=-71mm,yshift=-33mm]current page.center) rectangle
+        ([xshift=71mm,yshift=33mm]current page.center);
+      \draw[saffronPrimary, line width=1.2pt]
+        ([xshift=-18mm,yshift=23mm]current page.center) -- ([xshift=18mm,yshift=23mm]current page.center);
+      \draw[saffronPrimary, line width=0.8pt]
+        ([xshift=-18mm,yshift=-23mm]current page.center) -- ([xshift=18mm,yshift=-23mm]current page.center);
+      \fill[saffronAccent] (current page.center) ++(0,-23mm) circle (1.8pt);
+      %% Dead-center Part kicker + Category Title inside the reading plate
+      \node[anchor=center, align=center, text width=128mm, inner sep=0pt] at (current page.center) {{%
+        #2\par\vspace{{9pt}}#3%
+      }};
+    \end{{tikzpicture}}%
+  }}
+  \renewcommand*{{\partheadmidvskip}}{{}}
+  \renewcommand*{{\partheadendvskip}}{{\vfill\null\clearpage}}
+\fi
+\makeatother
 
 %% Editorial Cookbook Recipe Card Environment
 \newenvironment{{saffronRecipeCard}}[2]{{%
@@ -414,6 +548,7 @@ def _build_saffron_preamble_latex(config: Any) -> str:
   \end{{tcolorbox}}\par\vspace{{1.1em}}%
 }}
 
+\newcommand{{\saffronRecipeLocalizedName}}[1]{{{{\large\itshape\color{{saffronPrimary}}#1\par}}\vspace{{3pt}}}}
 \newcommand{{\saffronRecipeSubtitle}}[1]{{{{\large\itshape\color{{saffronMuted}}#1\par}}\vspace{{4pt}}}}
 \newcommand{{\saffronRecipeSummary}}[1]{{{{\color{{saffronText}}#1\par}}\vspace{{6pt}}}}
 
@@ -491,13 +626,13 @@ def _build_saffron_preamble_latex(config: Any) -> str:
     boxrule=0.5pt, leftrule=2.5pt, borderline west={{2.5pt}}{{0pt}}{{saffronPrimary}},
     left=9pt, right=9pt, top=6pt, bottom=6pt]
     {{\sffamily\scriptsize\bfseries\color{{saffronMuted}}\MakeUppercase{{#1}}\ifx&#2&\else\ \textemdash{{}}\ \textmd{{\textit{{#2}}}}\fi\par}}\vspace{{3pt}}
-    {{\sffamily\footnotesize\textbf{{\color{{saffronPrimary}}Per 100 g (mixed):}}\ \color{{saffronText}}#4\par}}%
+    {{\sffamily\footnotesize\textbf{{\color{{saffronPrimary}}\saffronPerHundredLabel}}\ \color{{saffronText}}#4\par}}%
     \ifx&#3&\else\vspace{{2pt}}{{\sffamily\scriptsize\color{{saffronMuted}}#3\par}}\fi
   \end{{tcolorbox}}\par
 }}
 
 \newcommand{{\saffronSchemaRef}}[1]{{%
-  \par\vspace{{0.5em}}\noindent{{\sffamily\scriptsize\itshape\color{{saffronMuted}}Recipe standard:\ \href{{#1}}{{\textcolor{{saffronPrimary}}{{schema.org/Recipe}}}}}}\par
+  \par\vspace{{0.5em}}\noindent{{\sffamily\scriptsize\itshape\color{{saffronMuted}}\saffronSchemaLabel\ \href{{#1}}{{\textcolor{{saffronPrimary}}{{schema.org/Recipe}}}}}}\par
 }}
 
 \newenvironment{{saffronNote}}[1]{{%
@@ -544,7 +679,7 @@ def _on_config_inited_saffron_pdf(app: Any, config: Any) -> None:
     )
 
     excl = list(getattr(config, "doxtr_image_exclude_patterns", None) or [])
-    for pat in ("saffron_logo_*.png", "*_dark.png"):
+    for pat in ("saffron_logo_*.png", "*_dark.png", "saffron_part_bg_*", "openrecipe-logo-*"):
         if pat not in excl:
             excl.append(pat)
     config.doxtr_image_exclude_patterns = excl
@@ -558,7 +693,8 @@ def _on_config_inited_saffron_pdf_preamble(app: Any, config: Any) -> None:
     preamble = str(latex_elements.get("preamble", "") or "")
     if not preamble or "DOXTR PDF LAYOUT SAFFRON" in preamble:
         return
-    saffron_pre = _build_saffron_preamble_latex(config)
+    confdir_raw = getattr(app, "confdir", None)
+    saffron_pre = _build_saffron_preamble_latex(config, confdir=Path(str(confdir_raw)) if confdir_raw else None)
     latex_elements["preamble"] = f"{preamble}\n{saffron_pre}"
     config.latex_elements = latex_elements
 
